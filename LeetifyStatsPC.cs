@@ -1,0 +1,3053 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace LeetifyStatsPC
+{
+    public class MainForm : Form
+    {
+        private const string APP_VERSION = "V1";
+        private const string GITHUB_REPO_URL = "https://github.com/KaiKai8712/LeetifyStatsPC";
+        private const string PUBLIC_API = "https://api-public.cs-prod.leetify.com";
+        private const string DEFAULT_API_KEY = "";
+        private const string LEETIFY_APP_URL = "https://leetify.com/app";
+        private const string LEETIFY_MATCHES_URL = "https://leetify.com/app/matches/list";
+        private const string LEETIFY_PROFILE_BASE = "https://leetify.com/app/profile/";
+        private const string LEETIFY_MATCH_BASE = "https://leetify.com/app/match-details/";
+
+        // Rate-limit & cache settings: rely on DOM .inner/.stats + match table first to minimize profile API calls
+        private const long PROFILE_CACHE_TTL_SEC = 24 * 3600;       // 24h for valid profiles
+        private const long PRIVATE_PROFILE_TTL_SEC = 6 * 3600;      // 6h negative cache
+        private const int API_MIN_GAP_MS = 650;                     // >= 650ms between public API calls
+        private const int SCRAPE_GAP_MS = 2600;                     // >= 2.6s between manual profile scrapes
+
+        private readonly string appDir;
+        private readonly string sessionPath;
+        private readonly string profileCachePath;
+        private readonly string matchCachePath;
+        private readonly string webDataDir;
+        private readonly string mediaDir;
+
+        private readonly HttpClient http;
+        private readonly JavaScriptSerializer jss;
+        private readonly SemaphoreSlim apiGate = new SemaphoreSlim(1, 1);
+        private DateTime lastApiCallUtc = DateTime.MinValue;
+        private DateTime rateLimitUntilUtc = DateTime.MinValue;
+
+        private SplitContainer split;
+        private Panel topBar;
+        private Panel bottomBar;
+        private WebView2 webDash;
+        private WebView2 webLeetify;
+        private WebView2 webScraper;
+        private CoreWebView2Environment sharedEnv;
+
+        private Button btnLogin;
+        private Button btnSwitchAccount;
+        private Button btnManualSync;
+        private Button btnScrapeAU;
+        private Button btnViewSplit;
+        private Button btnViewTop;
+        private Button btnViewBottom;
+        private Label lblStatus;
+
+        private Button btnBack;
+        private Button btnForward;
+        private Button btnReloadWeb;
+        private Button btnOpenMatches;
+        private Label lblWebUrl;
+
+        private System.Windows.Forms.Timer loginPollTimer;
+        private System.Windows.Forms.Timer splashFallbackTimer;
+        private System.Windows.Forms.Timer autoSyncTimer;
+        private bool autoSyncEnabled = true;
+        private bool autoUpdateEnabled = false;
+        private string lastUpdateSha = "";
+        private bool isCheckingUpdate = false;
+        private bool isApplyingUpdate = false;
+        private string pendingRemoteSha = "";
+        private bool pendingHasUpdate = false;
+        private int currentSplitMode = 1;
+        private bool splashFinished = false;
+        private bool dashReady = false;
+        private bool leetifyReady = false;
+        private bool scraperReady = false;
+        private bool isLoggingInMode = false;
+        private bool isSyncing = false;
+
+        private string currentSteam64 = "";
+        private string currentUserName = "";
+        private string currentApiKey = DEFAULT_API_KEY;
+        private string currentLang = "zh";
+        private string capturedBearerToken = "";
+
+        private List<object> currentMatches = new List<object>();
+        private List<object> friendMatches = new List<object>();
+        private string viewingFriendSid = "";
+        private string viewingFriendName = "";
+        private int currentMatchIndex = 0;
+
+        // Maps lowercase player name -> steam64_id for current match (so .inner DOM blocks without href still match!)
+        private Dictionary<string, string> currentMatchNameToSid = new Dictionary<string, string>();
+        private Dictionary<string, Dictionary<string, object>> profileCache = new Dictionary<string, Dictionary<string, object>>();
+        private Dictionary<string, Dictionary<string, object>> matchCache = new Dictionary<string, Dictionary<string, object>>();
+        private Dictionary<string, Dictionary<string, object>> matchOfficialAU = new Dictionary<string, Dictionary<string, object>>();
+
+        private readonly object cacheLock = new object();
+        private CancellationTokenSource scrapeCts = null;
+        private CancellationTokenSource matchDomCts = null;
+        private CancellationTokenSource autoSweepCts = null;
+        private string currentMatchId = "";
+        private string lastAutoSweptMatchId = "";
+        private TaskCompletionSource<Dictionary<string, object>> activeScrapeApiTcs = null;
+        private string activeScrapeSid = "";
+
+        public MainForm()
+        {
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)3072;
+            appDir = AppDomain.CurrentDomain.BaseDirectory;
+            sessionPath = Path.Combine(appDir, "session.json");
+            profileCachePath = Path.Combine(appDir, "cache_profiles_v2.json");
+            matchCachePath = Path.Combine(appDir, "cache_matches_v2.json");
+            webDataDir = Path.Combine(appDir, "WebView2Data");
+            mediaDir = Path.Combine(appDir, "media");
+
+            http = new HttpClient();
+            http.Timeout = TimeSpan.FromSeconds(18);
+            http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "LeetifyStatsPC/3.3");
+            jss = new JavaScriptSerializer();
+            jss.MaxJsonLength = 64 * 1024 * 1024;
+
+            LoadSession();
+            LoadDiskCaches();
+            BuildUI();
+
+            this.Load += MainForm_Load;
+            this.FormClosing += MainForm_FormClosing;
+        }
+
+        private void BuildUI()
+        {
+            this.Text = "Leetify Stats PC — CS2 Match & Official A/U Analyzer";
+            this.Size = new Size(1460, 940);
+            this.MinimumSize = new Size(980, 680);
+            this.StartPosition = FormStartPosition.CenterScreen;
+            this.BackColor = Color.Black;
+            this.ForeColor = Color.White;
+
+            string icoPath = Path.Combine(appDir, "app.ico");
+            if (File.Exists(icoPath))
+            {
+                try { this.Icon = new Icon(icoPath); } catch { }
+            }
+
+            topBar = new Panel();
+            topBar.Dock = DockStyle.Top;
+            topBar.Height = 36;
+            topBar.BackColor = Color.FromArgb(19, 23, 34);
+            topBar.Padding = new Padding(8, 5, 8, 5);
+            topBar.Visible = false;
+
+            btnLogin = MakeNavButton("登入 Leetify", Color.FromArgb(41, 98, 255), Color.White, 96);
+            btnLogin.Click += delegate { EnterLoginMode(); };
+
+            btnSwitchAccount = MakeNavButton("切換帳號", Color.FromArgb(30, 34, 45), Color.FromArgb(209, 212, 220), 74);
+            btnSwitchAccount.Click += async delegate { await SwitchAccountAsync(); };
+
+            btnManualSync = MakeNavButton("手動重整", Color.FromArgb(30, 34, 45), Color.FromArgb(209, 212, 220), 74);
+            btnManualSync.Click += async delegate { await SyncUserAsync(true); };
+
+            btnScrapeAU = MakeNavButton("補抓官方 A/U", Color.FromArgb(30, 34, 45), Color.FromArgb(209, 212, 220), 96);
+            btnScrapeAU.Click += async delegate { await ForceScrapeMissingMatchProfilesAsync(); };
+
+            btnViewSplit = MakeNavButton("左右 50/50", Color.FromArgb(30, 34, 45), Color.FromArgb(180, 188, 204), 80);
+            btnViewSplit.Click += delegate { SetSplitMode(0); };
+
+            btnViewTop = MakeNavButton("數據模式", Color.FromArgb(41, 98, 255), Color.White, 74);
+            btnViewTop.Click += delegate { SetSplitMode(1); };
+
+            btnViewBottom = MakeNavButton("網頁模式", Color.FromArgb(30, 34, 45), Color.FromArgb(180, 188, 204), 74);
+            btnViewBottom.Click += delegate { SetSplitMode(2); };
+
+            lblStatus = new Label();
+            lblStatus.AutoSize = false;
+            lblStatus.Dock = DockStyle.Fill;
+            lblStatus.TextAlign = ContentAlignment.MiddleRight;
+            lblStatus.ForeColor = Color.FromArgb(120, 123, 134);
+            lblStatus.Font = new Font("Segoe UI", 8.5f);
+            lblStatus.Text = "準備初始化...";
+
+            FlowLayoutPanel leftFlow = new FlowLayoutPanel();
+            leftFlow.Dock = DockStyle.Left;
+            leftFlow.AutoSize = true;
+            leftFlow.WrapContents = false;
+            leftFlow.FlowDirection = FlowDirection.LeftToRight;
+            leftFlow.Controls.Add(btnLogin);
+            leftFlow.Controls.Add(btnSwitchAccount);
+            leftFlow.Controls.Add(btnManualSync);
+            leftFlow.Controls.Add(btnScrapeAU);
+            leftFlow.Controls.Add(btnViewSplit);
+            leftFlow.Controls.Add(btnViewTop);
+            leftFlow.Controls.Add(btnViewBottom);
+
+            topBar.Controls.Add(lblStatus);
+            topBar.Controls.Add(leftFlow);
+            ApplyToolbarLanguage();
+
+            split = new SplitContainer();
+            split.Dock = DockStyle.Fill;
+            split.Orientation = Orientation.Vertical;
+            split.SplitterWidth = 4;
+            split.BackColor = Color.FromArgb(42, 46, 57);
+            split.Panel1MinSize = 0;
+            split.Panel2MinSize = 0;
+
+            webDash = new WebView2();
+            webDash.Dock = DockStyle.Fill;
+            webDash.DefaultBackgroundColor = Color.Black;
+            split.Panel1.Controls.Add(webDash);
+
+            bottomBar = new Panel();
+            bottomBar.Dock = DockStyle.Top;
+            bottomBar.Height = 32;
+            bottomBar.BackColor = Color.FromArgb(19, 23, 34);
+            bottomBar.Padding = new Padding(8, 3, 8, 3);
+
+            btnBack = MakeNavButton("◀", Color.FromArgb(34, 38, 52), Color.White, 34);
+            btnBack.Click += delegate
+            {
+                if (leetifyReady && webLeetify.CoreWebView2 != null && webLeetify.CoreWebView2.CanGoBack)
+                    webLeetify.CoreWebView2.GoBack();
+            };
+
+            btnForward = MakeNavButton("▶", Color.FromArgb(34, 38, 52), Color.White, 34);
+            btnForward.Click += delegate
+            {
+                if (leetifyReady && webLeetify.CoreWebView2 != null && webLeetify.CoreWebView2.CanGoForward)
+                    webLeetify.CoreWebView2.GoForward();
+            };
+
+            btnReloadWeb = MakeNavButton("重整網頁", Color.FromArgb(42, 48, 66), Color.White, 76);
+            btnReloadWeb.Click += delegate
+            {
+                if (leetifyReady && webLeetify.CoreWebView2 != null)
+                    webLeetify.CoreWebView2.Reload();
+            };
+
+            btnOpenMatches = MakeNavButton("對局列表", Color.FromArgb(34, 38, 52), Color.FromArgb(215, 225, 240), 72);
+            btnOpenMatches.Click += delegate
+            {
+                if (leetifyReady && webLeetify.CoreWebView2 != null)
+                    webLeetify.CoreWebView2.Navigate(LEETIFY_MATCHES_URL);
+            };
+
+            lblWebUrl = new Label();
+            lblWebUrl.Dock = DockStyle.Fill;
+            lblWebUrl.TextAlign = ContentAlignment.MiddleLeft;
+            lblWebUrl.ForeColor = Color.FromArgb(145, 155, 180);
+            lblWebUrl.Font = new Font("Segoe UI", 8.5f);
+            lblWebUrl.Padding = new Padding(8, 0, 0, 0);
+            lblWebUrl.Text = LEETIFY_APP_URL;
+
+            FlowLayoutPanel webFlow = new FlowLayoutPanel();
+            webFlow.Dock = DockStyle.Left;
+            webFlow.AutoSize = true;
+            webFlow.WrapContents = false;
+            webFlow.Controls.Add(btnBack);
+            webFlow.Controls.Add(btnForward);
+            webFlow.Controls.Add(btnReloadWeb);
+            webFlow.Controls.Add(btnOpenMatches);
+
+            bottomBar.Controls.Add(lblWebUrl);
+            bottomBar.Controls.Add(webFlow);
+
+            webLeetify = new WebView2();
+            webLeetify.Dock = DockStyle.Fill;
+
+            split.Panel2.Controls.Add(webLeetify);
+            split.Panel2.Controls.Add(bottomBar);
+
+            webScraper = new WebView2();
+            webScraper.Size = new Size(1, 1);
+            webScraper.Location = new Point(-2000, -2000);
+            webScraper.TabStop = false;
+            this.Controls.Add(webScraper);
+
+            this.Controls.Add(split);
+            this.Controls.Add(topBar);
+
+            loginPollTimer = new System.Windows.Forms.Timer();
+            loginPollTimer.Interval = 1800;
+            loginPollTimer.Tick += async delegate { await PollLoginStateAsync(); };
+        }
+
+        private Button MakeNavButton(string text, Color bg, Color fg, int width)
+        {
+            Button b = new Button();
+            b.Text = text;
+            b.Width = width;
+            b.Height = 26;
+            b.FlatStyle = FlatStyle.Flat;
+            b.FlatAppearance.BorderSize = 0;
+            b.BackColor = bg;
+            b.ForeColor = fg;
+            b.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            b.Cursor = Cursors.Hand;
+            b.Margin = new Padding(0, 0, 5, 0);
+            return b;
+        }
+
+        private void SetSplitMode(int mode)
+        {
+            int prevMode = currentSplitMode;
+            currentSplitMode = mode;
+            if (split.Width >= 200)
+            {
+                if (mode == 0)
+                {
+                    split.Panel1Collapsed = false;
+                    split.Panel2Collapsed = false;
+                    split.SplitterDistance = Math.Max(360, split.Width / 2);
+                }
+                else if (mode == 1)
+                {
+                    split.Panel1Collapsed = false;
+                    split.Panel2Collapsed = true;
+                }
+                else
+                {
+                    split.Panel1Collapsed = true;
+                    split.Panel2Collapsed = false;
+                }
+            }
+            Color activeBg = Color.FromArgb(41, 98, 255);
+            Color idleBg = Color.FromArgb(30, 34, 45);
+            Color idleFg = Color.FromArgb(180, 188, 204);
+            if (btnViewSplit != null) { btnViewSplit.BackColor = mode == 0 ? activeBg : idleBg; btnViewSplit.ForeColor = mode == 0 ? Color.White : idleFg; }
+            if (btnViewTop != null) { btnViewTop.BackColor = mode == 1 ? activeBg : idleBg; btnViewTop.ForeColor = mode == 1 ? Color.White : idleFg; }
+            if (btnViewBottom != null) { btnViewBottom.BackColor = mode == 2 ? activeBg : idleBg; btnViewBottom.ForeColor = mode == 2 ? Color.White : idleFg; }
+
+            // Auto-sync policy: 50/50 & Web modes stop 3m timer; returning to Data mode (or Web->50/50) refreshes once then resumes 3m in Data mode.
+            if (autoSyncTimer != null)
+            {
+                if (mode == 1 && autoSyncEnabled)
+                {
+                    autoSyncTimer.Stop();
+                    autoSyncTimer.Start();
+                }
+                else
+                {
+                    autoSyncTimer.Stop();
+                }
+            }
+            if (dashReady)
+            {
+                PostToDash(new Dictionary<string, object>
+                {
+                    { "type", "modeChanged" },
+                    { "mode", mode },
+                    { "autoSyncRunning", autoSyncEnabled && mode == 1 }
+                });
+            }
+            if (splashFinished && !isLoggingInMode && !string.IsNullOrEmpty(currentSteam64))
+            {
+                if ((mode == 1 && prevMode != 1) || (mode == 0 && prevMode == 2))
+                {
+                    var _ = RefreshOnModeReturnAsync();
+                }
+            }
+        }
+
+        private async Task RefreshOnModeReturnAsync()
+        {
+            if (isSyncing || isLoggingInMode || string.IsNullOrEmpty(currentSteam64)) return;
+            if (!string.IsNullOrEmpty(viewingFriendSid)) return;
+            int rem;
+            if (IsRateLimited(out rem)) return;
+            try
+            {
+                SetStatus("切回模式，立即同步最新對局...");
+                await SyncUserAsync(true);
+            }
+            catch { }
+        }
+
+        private void FinishSplashAndShowMainUI()
+        {
+            if (this.InvokeRequired)
+            {
+                this.BeginInvoke(new Action(FinishSplashAndShowMainUI));
+                return;
+            }
+            if (splashFinished) return;
+            splashFinished = true;
+            if (splashFallbackTimer != null) { splashFallbackTimer.Stop(); }
+            this.BackColor = Color.FromArgb(19, 23, 34);
+            topBar.Visible = true;
+            if (!isLoggingInMode)
+            {
+                SetSplitMode(1);
+            }
+        }
+
+        private async Task AutoSyncTickAsync()
+        {
+            if (!autoSyncEnabled || currentSplitMode != 1 || isSyncing || isLoggingInMode) return;
+            if (string.IsNullOrEmpty(currentSteam64) || !string.IsNullOrEmpty(viewingFriendSid)) return;
+            int rem;
+            if (IsRateLimited(out rem)) return;
+            try
+            {
+                SetStatus("自動同步最新對局紀錄中...");
+                await SyncUserAsync(true);
+            }
+            catch { }
+        }
+
+        private async void MainForm_Load(object sender, EventArgs e)
+        {
+            topBar.Visible = false;
+            SetSplitMode(1);
+            splashFallbackTimer = new System.Windows.Forms.Timer();
+            splashFallbackTimer.Interval = 9000;
+            splashFallbackTimer.Tick += delegate { FinishSplashAndShowMainUI(); };
+            splashFallbackTimer.Start();
+
+            autoSyncTimer = new System.Windows.Forms.Timer();
+            autoSyncTimer.Interval = 180000; // 3 minutes
+            autoSyncTimer.Tick += async delegate { await AutoSyncTickAsync(); };
+            autoSyncTimer.Start();
+
+            SetStatus("初始化 WebView2 共用登入環境...");
+            try
+            {
+                Directory.CreateDirectory(webDataDir);
+                Directory.CreateDirectory(mediaDir);
+                sharedEnv = await CoreWebView2Environment.CreateAsync(null, webDataDir);
+
+                await webDash.EnsureCoreWebView2Async(sharedEnv);
+                await webLeetify.EnsureCoreWebView2Async(sharedEnv);
+                await webScraper.EnsureCoreWebView2Async(sharedEnv);
+
+                SetupDashWebView();
+                SetupLeetifyWebView();
+                SetupScraperWebView();
+
+                string dashPath = Path.Combine(appDir, "dashboard.html");
+                if (File.Exists(dashPath))
+                {
+                    webDash.CoreWebView2.NavigateToString(File.ReadAllText(dashPath, Encoding.UTF8));
+                }
+
+                webLeetify.CoreWebView2.Navigate(LEETIFY_APP_URL);
+                loginPollTimer.Start();
+
+                if (autoUpdateEnabled)
+                {
+                    var _ = Task.Run(async delegate
+                    {
+                        await Task.Delay(3500);
+                        try { this.BeginInvoke(new Action(async delegate { await CheckForUpdatesAsync(true); })); } catch { }
+                    });
+                }
+
+                if (!string.IsNullOrEmpty(currentSteam64))
+                {
+                    UpdateLoginButtonText();
+                    await SyncUserAsync(false);
+                }
+                else
+                {
+                    SetStatus("請點擊左上角「登入 Leetify」直接於 App 內登入並自動同步");
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("WebView2 初始化失敗：" + ex.Message, "LeetifyStatsPC", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void MainForm_FormClosing(object sender, FormClosingEventArgs e)
+        {
+            try
+            {
+                if (loginPollTimer != null) loginPollTimer.Stop();
+                if (autoSyncTimer != null) autoSyncTimer.Stop();
+                if (scrapeCts != null) scrapeCts.Cancel();
+                if (matchDomCts != null) matchDomCts.Cancel();
+                SaveSession();
+                SaveDiskCaches();
+            }
+            catch { }
+        }
+
+        private bool IsRateLimited(out int remainSec)
+        {
+            TimeSpan rem = rateLimitUntilUtc - DateTime.UtcNow;
+            if (rem.TotalSeconds > 0)
+            {
+                remainSec = (int)Math.Ceiling(rem.TotalSeconds);
+                return true;
+            }
+            remainSec = 0;
+            return false;
+        }
+
+        private void TriggerRateLimit(int seconds)
+        {
+            int sec = Math.Max(20, Math.Min(180, seconds));
+            DateTime until = DateTime.UtcNow.AddSeconds(sec);
+            if (until > rateLimitUntilUtc) rateLimitUntilUtc = until;
+            string msg = "⚠️ Leetify 限流冷卻中（約 " + sec + " 秒），已暫停 API 請求並優先使用頁面擷取與快取";
+            SetStatus(msg);
+            PostToDash(new Dictionary<string, object> { { "type", "scrapeStatus" }, { "text", msg } });
+        }
+
+        private void SetupDashWebView()
+        {
+            dashReady = true;
+            webDash.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
+            try
+            {
+                Directory.CreateDirectory(mediaDir);
+                webDash.CoreWebView2.SetVirtualHostNameToFolderMapping("appassets.local", mediaDir, CoreWebView2HostResourceAccessKind.Allow);
+            }
+            catch { }
+            webDash.CoreWebView2.WebMessageReceived += async delegate(object s, CoreWebView2WebMessageReceivedEventArgs args)
+            {
+                try
+                {
+                    string raw = args.TryGetWebMessageAsString();
+                    if (string.IsNullOrEmpty(raw)) return;
+                    Dictionary<string, object> msg = jss.DeserializeObject(raw) as Dictionary<string, object>;
+                    if (msg == null) return;
+                    await HandleDashMessageAsync(msg);
+                }
+                catch { }
+            };
+        }
+
+        private void SetupLeetifyWebView()
+        {
+            leetifyReady = true;
+            webLeetify.CoreWebView2.NewWindowRequested += delegate(object s, CoreWebView2NewWindowRequestedEventArgs args)
+            {
+                if (!string.IsNullOrEmpty(args.Uri))
+                {
+                    args.Handled = true;
+                    webLeetify.CoreWebView2.Navigate(args.Uri);
+                }
+            };
+
+            // Receive live .inner/.stats player card extractions from the official Leetify page (ZERO extra API requests!)
+            webLeetify.CoreWebView2.WebMessageReceived += delegate(object s, CoreWebView2WebMessageReceivedEventArgs args)
+            {
+                try
+                {
+                    string raw = args.TryGetWebMessageAsString();
+                    if (string.IsNullOrEmpty(raw)) return;
+                    Dictionary<string, object> msg = jss.DeserializeObject(raw) as Dictionary<string, object>;
+                    if (msg == null) return;
+                    string msgType = GetStr(msg, "type");
+                    if (msgType == "innerStatsCaptured")
+                    {
+                        HandleCapturedInnerStats(msg);
+                    }
+                    else if (msgType == "overviewAUCaptured")
+                    {
+                        HandleCapturedOverviewAU(msg);
+                    }
+                }
+                catch { }
+            };
+
+            webLeetify.CoreWebView2.SourceChanged += delegate
+            {
+                try
+                {
+                    string u = webLeetify.CoreWebView2.Source ?? "";
+                    lblWebUrl.Text = u;
+                    TryExtractSteamFromUrl(u);
+                    if (u.IndexOf("match-details/", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        StartMatchTableDomScraper();
+                    }
+                }
+                catch { }
+            };
+
+            webLeetify.CoreWebView2.NavigationCompleted += async delegate
+            {
+                try
+                {
+                    await InstallInnerStatsObserverAsync();
+                    string u = webLeetify.CoreWebView2.Source ?? "";
+                    if (u.IndexOf("match-details/", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        StartMatchTableDomScraper();
+                    }
+                }
+                catch { }
+            };
+
+            webLeetify.CoreWebView2.WebResourceResponseReceived += async delegate(object s, CoreWebView2WebResourceResponseReceivedEventArgs args)
+            {
+                try
+                {
+                    string reqUrl = args.Request.Uri ?? "";
+                    if (reqUrl.IndexOf("api.cs-prod.leetify.com", StringComparison.OrdinalIgnoreCase) < 0) return;
+
+                    if (args.Response != null && args.Response.StatusCode == 429)
+                    {
+                        TriggerRateLimit(60);
+                        return;
+                    }
+
+                    try
+                    {
+                        foreach (var hdr in args.Request.Headers)
+                        {
+                            if (string.Equals(hdr.Key, "Authorization", StringComparison.OrdinalIgnoreCase) &&
+                                !string.IsNullOrEmpty(hdr.Value) && hdr.Value.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                            {
+                                capturedBearerToken = hdr.Value.Trim();
+                                TryExtractSteamFromJwt(capturedBearerToken);
+                            }
+                        }
+                    }
+                    catch { }
+
+                    if (args.Response == null || args.Response.StatusCode < 200 || args.Response.StatusCode >= 300) return;
+
+                    Stream contentStream = null;
+                    try { contentStream = await args.Response.GetContentAsync(); } catch { return; }
+                    if (contentStream == null) return;
+
+                    string body = "";
+                    using (StreamReader sr = new StreamReader(contentStream, Encoding.UTF8))
+                    {
+                        body = await sr.ReadToEndAsync();
+                    }
+                    if (string.IsNullOrEmpty(body) || body.Length < 10) return;
+
+                    if (reqUrl.IndexOf("/myself", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        reqUrl.IndexOf("/user", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        TryHandleLoginJson(body);
+                    }
+
+                    if (reqUrl.IndexOf("/api/profile", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        reqUrl.IndexOf("mini-profile", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        TryIngestOfficialProfileJson(reqUrl, body);
+                    }
+
+                    if (reqUrl.IndexOf("/api/games/", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        reqUrl.IndexOf("/matches/", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        TryIngestOfficialMatchJson(body);
+                    }
+                }
+                catch { }
+            };
+        }
+
+        // Injects a live observer into webLeetify to extract:
+        // 1) Overview scoreboard Aim/Utility for all players (ZERO extra HTTP requests!)
+        // 2) Every <div class="inner"><div class="stats">...</div></div> player card rendered in Overview or Profile
+        private async Task InstallInnerStatsObserverAsync()
+        {
+            if (!leetifyReady || webLeetify.CoreWebView2 == null) return;
+            try
+            {
+                string js = @"
+(function(){
+  if (window.__leetifyInnerObsInstalled) return;
+  window.__leetifyInnerObsInstalled = true;
+  var lastHoverSid = '';
+  var lastHoverName = '';
+  var lastSentHash = {};
+  var lastOverviewSig = '';
+
+  function captureInteractionTarget(ev) {
+    try {
+      var el = ev.target;
+      for (var d = 0; d < 8 && el; d++, el = el.parentElement) {
+        if (el.tagName === 'A' && el.href && el.href.indexOf('/profile/') >= 0) {
+          var sm = el.href.match(/7656119\d{10}/);
+          if (sm) lastHoverSid = sm[0];
+          var txt = (el.innerText || '').trim().split('\n')[0].trim();
+          if (txt) lastHoverName = txt;
+          return;
+        }
+        var role = el.getAttribute ? (el.getAttribute('role') || '') : '';
+        if (el.tagName === 'TR' || role === 'row') {
+          var a = el.querySelector('a[href*=""/profile/""]');
+          if (a) {
+            var sm2 = a.href.match(/7656119\d{10}/);
+            if (sm2) lastHoverSid = sm2[0];
+            var t2 = (a.innerText || '').trim().split('\n')[0].trim();
+            if (t2) lastHoverName = t2;
+          } else {
+            var td0 = el.querySelector('td, [role=""cell""]');
+            if (td0) {
+              var t3 = (td0.innerText || '').trim().split('\n')[0].trim();
+              if (t3) lastHoverName = t3;
+            }
+          }
+          return;
+        }
+      }
+    } catch(e){}
+  }
+  document.addEventListener('mouseover', captureInteractionTarget, true);
+  document.addEventListener('pointerover', captureInteractionTarget, true);
+  document.addEventListener('click', captureInteractionTarget, true);
+
+  function getUniqueProfileInEl(root) {
+    if (!root || !root.querySelectorAll) return null;
+    var links = root.querySelectorAll('a[href*=""/profile/""], a[href*=""steamcommunity.com/profiles/""]');
+    var foundSid = '', foundName = '';
+    for (var i = 0; i < links.length; i++) {
+      var sm = (links[i].href || '').match(/7656119\d{10}/);
+      if (!sm) continue;
+      if (!foundSid) {
+        foundSid = sm[0];
+        var txt = (links[i].innerText || '').trim().split('\n')[0].trim();
+        if (txt && txt.toLowerCase() !== 'profile') foundName = txt;
+      } else if (foundSid !== sm[0]) {
+        return null;
+      }
+    }
+    return foundSid ? { sid: foundSid, name: foundName } : null;
+  }
+
+  function parseStatsFromRoot(root) {
+    var statsBox = root.querySelector('.stats');
+    if (!statsBox) return null;
+    var items = statsBox.querySelectorAll('.stat');
+    if (!items || !items.length) return null;
+    var rec = { aim: 0, utility: 0, positioning: 0, clutch: 0, opening: 0, leetifyRating: null, wins: 0, totalRecent: 0, premier: 0, faceit: 0 };
+    for (var i = 0; i < items.length; i++) {
+      var h3 = items[i].querySelector('h3');
+      var valEl = items[i].querySelector('.value');
+      if (!h3 || !valEl) continue;
+      var k = (h3.textContent || '').trim().toLowerCase();
+      var v = parseFloat((valEl.textContent || '').trim().replace('+', ''));
+      if (isNaN(v)) continue;
+      if (k === 'aim') rec.aim = v;
+      else if (k === 'utility' || k === 'util') rec.utility = v;
+      else if (k === 'positioning') rec.positioning = v;
+      else if (k.indexOf('clutch') >= 0) rec.clutch = v;
+      else if (k.indexOf('opening') >= 0) rec.opening = v;
+    }
+    if (rec.aim <= 0 && rec.utility <= 0 && rec.positioning <= 0) return null;
+
+    var lrEl = root.querySelector('.leetify-rating .content');
+    if (lrEl) {
+      var lv = parseFloat((lrEl.textContent || '').trim().replace('+', ''));
+      if (!isNaN(lv)) rec.leetifyRating = lv;
+    }
+    var resEls = root.querySelectorAll('.recent-results .result');
+    if (resEls && resEls.length) {
+      rec.totalRecent = resEls.length;
+      for (var r = 0; r < resEls.length; r++) {
+        var rt = (resEls[r].textContent || '').trim().toUpperCase();
+        if (rt === 'W') rec.wins++;
+      }
+    }
+    var premEl = root.querySelector('.rank-overlay .premier .label-wrapper, .rank-overlay .premier .cs-rating');
+    if (premEl) {
+      var pm = (premEl.innerText || premEl.textContent || '').replace(/,/g, '').match(/\b(\d{4,5})\b/);
+      if (pm) { var pv = parseInt(pm[1], 10); if (pv >= 1000 && pv <= 45000) rec.premier = pv; }
+    }
+    var fcEl = root.querySelector('.rank-overlay .faceit img[alt], .rank-overlay .faceit');
+    if (fcEl) {
+      var ftxt = (fcEl.getAttribute && fcEl.getAttribute('alt')) || fcEl.innerText || '';
+      var fm = ftxt.match(/(?:level|lvl|faceit)\s*(\d{1,2})/i);
+      if (fm) { var fv = parseInt(fm[1], 10); if (fv >= 1 && fv <= 10) rec.faceit = fv; }
+    }
+    return rec;
+  }
+
+  function extractFromMiniProfile(mpEl) {
+    var rec = parseStatsFromRoot(mpEl);
+    if (!rec) return null;
+
+    var sid = '', name = '';
+    var profLink = mpEl.querySelector('.actions a[href*=""/profile/""], header .profiles a[href*=""steamcommunity.com/profiles/""], a[href*=""/profile/""]');
+    if (profLink && profLink.href) {
+      var sm = profLink.href.match(/7656119\d{10}/);
+      if (sm) sid = sm[0];
+    }
+    var h2 = mpEl.querySelector('header .rank-name h2, header h2');
+    if (h2) {
+      name = (h2.getAttribute('title') || h2.innerText || h2.textContent || '').trim().split('\n')[0].trim();
+    }
+    if (!sid && lastHoverSid) sid = lastHoverSid;
+    if (!name && lastHoverName) name = lastHoverName;
+    if (!sid && !name) return null;
+
+    rec.sid = sid;
+    rec.name = name;
+    return rec;
+  }
+
+  function extractFromInner(innerEl) {
+    if (innerEl.closest && innerEl.closest('leetify-cs-mini-profile, section.mini-profile')) return null;
+    var rec = parseStatsFromRoot(innerEl);
+    if (!rec) return null;
+
+    var sid = '', name = '';
+    var cur = innerEl;
+    for (var up = 0; up < 6 && cur; up++, cur = cur.parentElement) {
+      var uniq = getUniqueProfileInEl(cur);
+      if (uniq) { sid = uniq.sid; if (uniq.name) name = uniq.name; break; }
+      if (cur.tagName === 'TR' && cur.previousElementSibling) {
+        var prevUniq = getUniqueProfileInEl(cur.previousElementSibling);
+        if (prevUniq) { sid = prevUniq.sid; if (prevUniq.name) name = prevUniq.name; break; }
+        var ptd0 = cur.previousElementSibling.querySelector('td');
+        if (ptd0 && !name) name = (ptd0.innerText || '').trim().split('\n')[0].trim();
+      }
+    }
+    if (!sid) {
+      var uMatch = (location.href || '').match(/\/profile\/(7656119\d{10})/);
+      if (uMatch) {
+        sid = uMatch[1];
+        var h1 = document.querySelector('h1');
+        if (h1) name = (h1.innerText || '').trim().split('\n')[0].trim();
+      }
+    }
+    if (!sid && lastHoverSid) sid = lastHoverSid;
+    if (!name && lastHoverName) name = lastHoverName;
+    if (!sid && !name) return null;
+
+    rec.sid = sid;
+    rec.name = name;
+    return rec;
+  }
+
+  function extractOverviewAU() {
+    var out = {};
+    function headerLabel(el) {
+      if (!el) return '';
+      var parts = [
+        el.innerText || '',
+        el.textContent || '',
+        el.getAttribute ? (el.getAttribute('aria-label') || '') : '',
+        el.getAttribute ? (el.getAttribute('title') || '') : '',
+        el.getAttribute ? (el.getAttribute('mattooltip') || '') : '',
+        el.className && typeof el.className === 'string' ? el.className : ''
+      ];
+      return parts.join(' ').trim().toLowerCase();
+    }
+    function parseNum(el) {
+      if (!el) return 0;
+      var m = (el.innerText || el.textContent || '').trim().match(/\d+(?:\.\d+)?/);
+      return m ? parseFloat(m[0]) : 0;
+    }
+    function processRows(headers, rows) {
+      var aimIdx = -1, utilIdx = -1;
+      for (var hi = 0; hi < headers.length; hi++) {
+        var ht = headerLabel(headers[hi]);
+        if (aimIdx < 0 && (ht === 'aim' || /\baim\b/.test(ht) || ht.indexOf('aim-rating') >= 0 || ht.indexOf('aim_rating') >= 0)) aimIdx = hi;
+        if (utilIdx < 0 && (/\butil(ity)?\b/.test(ht) || ht.indexOf('utility') >= 0 || ht.indexOf('util-rating') >= 0)) utilIdx = hi;
+      }
+      for (var ri = 0; ri < rows.length; ri++) {
+        var row = rows[ri];
+        var cells = row.querySelectorAll('td, [role=""cell""]');
+        if (!cells || !cells.length) continue;
+        var aTag = row.querySelector('a[href*=""/profile/""]');
+        var sid = '';
+        if (aTag && aTag.href) {
+          var sm = aTag.href.match(/7656119\d{10}/);
+          if (sm) sid = sm[0];
+        }
+        var rawName = '';
+        if (aTag && aTag.innerText) rawName = aTag.innerText.trim().split('\n')[0].trim();
+        else if (cells[0]) rawName = (cells[0].innerText || '').trim().split('\n')[0].trim();
+        var aimCell = (aimIdx >= 0 && cells.length > aimIdx) ? cells[aimIdx] : row.querySelector('td[class*=""aim""], [role=""cell""][class*=""aim""]');
+        var utilCell = (utilIdx >= 0 && cells.length > utilIdx) ? cells[utilIdx] : row.querySelector('td[class*=""util""], [role=""cell""][class*=""util""]');
+        var aimVal = parseNum(aimCell);
+        var utilVal = parseNum(utilCell);
+        if (aimVal > 0 || utilVal > 0) {
+          var rec = { aim: aimVal, utility: utilVal };
+          if (sid) out[sid] = rec;
+          if (rawName) out['name:' + rawName.toLowerCase()] = rec;
+        }
+      }
+    }
+    var tables = document.querySelectorAll('table');
+    for (var ti = 0; ti < tables.length; ti++) {
+      var ths = tables[ti].querySelectorAll('thead th, tr:first-child th');
+      var trs = tables[ti].querySelectorAll('tbody tr');
+      if (trs.length) processRows(ths, trs);
+    }
+    var ariaTables = document.querySelectorAll('[role=""table""], mat-table, cdk-table');
+    for (var ai = 0; ai < ariaTables.length; ai++) {
+      var aths = ariaTables[ai].querySelectorAll('[role=""columnheader""]');
+      var atrs = ariaTables[ai].querySelectorAll('[role=""row""]');
+      if (atrs.length) processRows(aths, atrs);
+    }
+    return out;
+  }
+
+  function scanAll() {
+    try {
+      var batch = [];
+      function pushIfChanged(rec) {
+        if (!rec) return;
+        var key = (rec.sid || ('name:' + rec.name.toLowerCase()));
+        var sig = rec.aim + '|' + rec.utility + '|' + rec.positioning + '|' + rec.clutch + '|' + rec.opening + '|' + (rec.premier || 0) + '|' + (rec.faceit || 0);
+        if (lastSentHash[key] !== sig) {
+          lastSentHash[key] = sig;
+          batch.push(rec);
+        }
+      }
+      var miniProfiles = document.querySelectorAll('leetify-cs-mini-profile, section.mini-profile');
+      for (var mi = 0; mi < miniProfiles.length; mi++) {
+        pushIfChanged(extractFromMiniProfile(miniProfiles[mi]));
+      }
+      var inners = document.querySelectorAll('.inner');
+      for (var i = 0; i < inners.length; i++) {
+        pushIfChanged(extractFromInner(inners[i]));
+      }
+      if (batch.length > 0 && window.chrome && window.chrome.webview) {
+        window.chrome.webview.postMessage(JSON.stringify({ type: 'innerStatsCaptured', items: batch }));
+      }
+      if ((location.href || '').indexOf('match-details/') >= 0) {
+        var ov = extractOverviewAU();
+        var keys = Object.keys(ov);
+        if (keys.length >= 2) {
+          var ovSig = JSON.stringify(ov);
+          if (ovSig !== lastOverviewSig && window.chrome && window.chrome.webview) {
+            lastOverviewSig = ovSig;
+            window.chrome.webview.postMessage(JSON.stringify({ type: 'overviewAUCaptured', matchAU: ov }));
+          }
+        }
+      }
+    } catch(e){}
+  }
+
+  var scanTimer = null;
+  function scheduleScan() {
+    if (scanTimer) return;
+    scanTimer = setTimeout(function() { scanTimer = null; scanAll(); }, 150);
+  }
+  window.__leetifyScanOverviewNow = scanAll;
+  var obs = new MutationObserver(function() { scheduleScan(); });
+  if (document.body) obs.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['href', 'style', 'class'] });
+  setInterval(scanAll, 1200);
+  setTimeout(scanAll, 400);
+  setTimeout(scanAll, 1400);
+  setTimeout(scanAll, 2800);
+})();";
+                await webLeetify.CoreWebView2.ExecuteScriptAsync(js);
+            }
+            catch { }
+        }
+
+        private void HandleCapturedInnerStats(Dictionary<string, object> msg)
+        {
+            object[] items = GetArray(msg, "items");
+            if (items == null || items.Length == 0) return;
+
+            int updated = 0;
+            foreach (object o in items)
+            {
+                Dictionary<string, object> rec = o as Dictionary<string, object>;
+                if (rec == null) continue;
+
+                string sid = GetStr(rec, "sid");
+                string nm = GetStr(rec, "name");
+                if (string.IsNullOrEmpty(sid) && !string.IsNullOrEmpty(nm))
+                {
+                    string nk = nm.Trim().ToLowerInvariant();
+                    if (currentMatchNameToSid.ContainsKey(nk))
+                        sid = currentMatchNameToSid[nk];
+                }
+                if (string.IsNullOrEmpty(sid)) continue;
+
+                double aim = GetDouble(rec, "aim", 0);
+                double util = GetDouble(rec, "utility", 0);
+                double pos = GetDouble(rec, "positioning", 0);
+                double clutch = GetDouble(rec, "clutch", 0);
+                double opening = GetDouble(rec, "opening", 0);
+                if (aim <= 0 && util <= 0 && pos <= 0) continue;
+
+                Dictionary<string, object> ratings = new Dictionary<string, object>
+                {
+                    { "aim", aim },
+                    { "utility", util },
+                    { "positioning", pos },
+                    { "clutch", clutch },
+                    { "opening", opening }
+                };
+                Dictionary<string, object> profPatch = new Dictionary<string, object>
+                {
+                    { "rating", ratings },
+                    { "scrapedRatings", ratings },
+                    { "_fromWebProfile", true },
+                    { "_scraped", true }
+                };
+                if (!string.IsNullOrEmpty(nm)) profPatch["name"] = nm;
+
+                int wins = GetInt(rec, "wins", 0);
+                int tot = GetInt(rec, "totalRecent", 0);
+                if (tot >= 3)
+                    profPatch["winrate"] = Math.Round((double)wins / tot, 3);
+
+                int prem = GetInt(rec, "premier", 0);
+                int fc = GetInt(rec, "faceit", 0);
+                if (prem >= 1000 || (fc >= 1 && fc <= 10))
+                {
+                    Dictionary<string, object> ranks = new Dictionary<string, object>();
+                    if (prem >= 1000) ranks["premier"] = prem;
+                    if (fc >= 1 && fc <= 10) ranks["faceit"] = fc;
+                    profPatch["ranks"] = ranks;
+                }
+
+                MergeIntoProfileCache(sid, profPatch, true);
+                Dictionary<string, object> merged = GetCachedProfile(sid);
+                if (merged != null)
+                {
+                    updated++;
+                    PostToDash(new Dictionary<string, object>
+                    {
+                        { "type", "profileUpdated" },
+                        { "steam64", sid },
+                        { "profile", merged }
+                    });
+                }
+            }
+
+            if (updated > 0)
+            {
+                SaveDiskCaches();
+                SetStatus("✅ 已從 Overview mini-profile 擷取 " + updated + " 位玩家官方 stats");
+            }
+        }
+
+        private void HandleCapturedOverviewAU(Dictionary<string, object> msg)
+        {
+            Dictionary<string, object> parsed = msg.ContainsKey("matchAU") ? msg["matchAU"] as Dictionary<string, object> : null;
+            if (parsed == null || parsed.Count == 0) return;
+
+            int sidCount = 0;
+            foreach (var kv in parsed)
+            {
+                Dictionary<string, object> rec = kv.Value as Dictionary<string, object>;
+                if (rec != null)
+                {
+                    matchOfficialAU[kv.Key] = rec;
+                    if (!kv.Key.StartsWith("name:", StringComparison.OrdinalIgnoreCase)) sidCount++;
+                }
+            }
+            PostToDash(new Dictionary<string, object>
+            {
+                { "type", "matchAUUpdated" },
+                { "matchAU", parsed }
+            });
+            int playerCount = sidCount > 0 ? sidCount : parsed.Count;
+            SetStatus("✅ 已從 Overview 頁面同步 " + playerCount + " 位玩家當場 A/U，正在背景自動同步官方 stats...");
+            TriggerAutoOverviewMiniProfileSweepIfNeeded();
+        }
+
+        private void StartMatchTableDomScraper()
+        {
+            if (matchDomCts != null)
+            {
+                try { matchDomCts.Cancel(); } catch { }
+            }
+            matchDomCts = new CancellationTokenSource();
+            CancellationToken ct = matchDomCts.Token;
+            Task ignoredDomTask = ScrapeMatchTableFromBottomWebAsync(ct);
+        }
+
+        private async Task ScrapeMatchTableFromBottomWebAsync(CancellationToken ct)
+        {
+            if (!leetifyReady || webLeetify.CoreWebView2 == null) return;
+            await InstallInnerStatsObserverAsync();
+
+            int bestCount = 0;
+            for (int attempt = 0; attempt < 20; attempt++)
+            {
+                if (ct.IsCancellationRequested) return;
+                try { await Task.Delay(750, ct); } catch { return; }
+                if (ct.IsCancellationRequested) return;
+
+                try
+                {
+                    await webLeetify.CoreWebView2.ExecuteScriptAsync("if (window.__leetifyScanOverviewNow) window.__leetifyScanOverviewNow();");
+                    string js = @"
+(function(){
+  try {
+    var out = {};
+    function headerLabel(el) {
+      if (!el) return '';
+      var parts = [
+        el.innerText || '',
+        el.textContent || '',
+        el.getAttribute ? (el.getAttribute('aria-label') || '') : '',
+        el.getAttribute ? (el.getAttribute('title') || '') : '',
+        el.getAttribute ? (el.getAttribute('mattooltip') || '') : '',
+        el.className && typeof el.className === 'string' ? el.className : ''
+      ];
+      return parts.join(' ').trim().toLowerCase();
+    }
+    function parseNum(el) {
+      if (!el) return 0;
+      var m = (el.innerText || el.textContent || '').trim().match(/\d+(?:\.\d+)?/);
+      return m ? parseFloat(m[0]) : 0;
+    }
+    function processRows(headers, rows) {
+      var aimIdx = -1, utilIdx = -1;
+      for (var hi = 0; hi < headers.length; hi++) {
+        var ht = headerLabel(headers[hi]);
+        if (aimIdx < 0 && (ht === 'aim' || /\baim\b/.test(ht) || ht.indexOf('aim-rating') >= 0 || ht.indexOf('aim_rating') >= 0)) aimIdx = hi;
+        if (utilIdx < 0 && (/\butil(ity)?\b/.test(ht) || ht.indexOf('utility') >= 0 || ht.indexOf('util-rating') >= 0)) utilIdx = hi;
+      }
+      for (var ri = 0; ri < rows.length; ri++) {
+        var row = rows[ri];
+        var cells = row.querySelectorAll('td, [role=""cell""]');
+        if (!cells || !cells.length) continue;
+        var aTag = row.querySelector('a[href*=""/profile/""]');
+        var sid = '';
+        if (aTag && aTag.href) {
+          var sm = aTag.href.match(/7656119\d{10}/);
+          if (sm) sid = sm[0];
+        }
+        var rawName = '';
+        if (aTag && aTag.innerText) rawName = aTag.innerText.trim().split('\n')[0].trim();
+        else if (cells[0]) rawName = (cells[0].innerText || '').trim().split('\n')[0].trim();
+        var aimCell = (aimIdx >= 0 && cells.length > aimIdx) ? cells[aimIdx] : row.querySelector('td[class*=""aim""], [role=""cell""][class*=""aim""]');
+        var utilCell = (utilIdx >= 0 && cells.length > utilIdx) ? cells[utilIdx] : row.querySelector('td[class*=""util""], [role=""cell""][class*=""util""]');
+        var aimVal = parseNum(aimCell);
+        var utilVal = parseNum(utilCell);
+        if (aimVal > 0 || utilVal > 0) {
+          var rec = { aim: aimVal, utility: utilVal };
+          if (sid) out[sid] = rec;
+          if (rawName) out['name:' + rawName.toLowerCase()] = rec;
+        }
+      }
+    }
+    var tables = document.querySelectorAll('table');
+    for (var ti = 0; ti < tables.length; ti++) {
+      var ths = tables[ti].querySelectorAll('thead th, tr:first-child th');
+      var trs = tables[ti].querySelectorAll('tbody tr');
+      if (trs.length) processRows(ths, trs);
+    }
+    var ariaTables = document.querySelectorAll('[role=""table""], mat-table, cdk-table');
+    for (var ai = 0; ai < ariaTables.length; ai++) {
+      var aths = ariaTables[ai].querySelectorAll('[role=""columnheader""]');
+      var atrs = ariaTables[ai].querySelectorAll('[role=""row""]');
+      if (atrs.length) processRows(aths, atrs);
+    }
+    return JSON.stringify(out);
+  } catch(e) { return '{}'; }
+})();";
+                    string raw = await webLeetify.CoreWebView2.ExecuteScriptAsync(js);
+                    string unescaped = UnescapeWebViewString(raw);
+                    if (string.IsNullOrEmpty(unescaped) || unescaped == "{}") continue;
+
+                    Dictionary<string, object> parsed = jss.DeserializeObject(unescaped) as Dictionary<string, object>;
+                    if (parsed != null && parsed.Count >= 2 && parsed.Count > bestCount)
+                    {
+                        bestCount = parsed.Count;
+                        int sidCount = 0;
+                        foreach (var kv in parsed)
+                        {
+                            Dictionary<string, object> rec = kv.Value as Dictionary<string, object>;
+                            if (rec != null)
+                            {
+                                matchOfficialAU[kv.Key] = rec;
+                                if (!kv.Key.StartsWith("name:", StringComparison.OrdinalIgnoreCase)) sidCount++;
+                            }
+                        }
+                        PostToDash(new Dictionary<string, object>
+                        {
+                            { "type", "matchAUUpdated" },
+                            { "matchAU", parsed }
+                        });
+                        int playerCount = sidCount > 0 ? sidCount : parsed.Count;
+                        SetStatus("✅ 已從 Overview 頁面同步 " + playerCount + " 位玩家當場 A/U，正在自動補抓官方 A/U...");
+                        TriggerAutoOverviewMiniProfileSweepIfNeeded();
+                        if (playerCount >= 10) return;
+                    }
+                }
+                catch { }
+            }
+        }
+
+        private void SetupScraperWebView()
+        {
+            scraperReady = true;
+            webScraper.CoreWebView2.Settings.AreDefaultScriptDialogsEnabled = false;
+            webScraper.CoreWebView2.Settings.IsStatusBarEnabled = false;
+            webScraper.CoreWebView2.NewWindowRequested += delegate(object s, CoreWebView2NewWindowRequestedEventArgs args)
+            {
+                args.Handled = true;
+            };
+
+            webScraper.CoreWebView2.WebResourceResponseReceived += async delegate(object s, CoreWebView2WebResourceResponseReceivedEventArgs args)
+            {
+                try
+                {
+                    string reqUrl = args.Request.Uri ?? "";
+                    if (reqUrl.IndexOf("api.cs-prod.leetify.com", StringComparison.OrdinalIgnoreCase) < 0) return;
+                    if (args.Response != null && args.Response.StatusCode == 429)
+                    {
+                        TriggerRateLimit(60);
+                        return;
+                    }
+                    if (args.Response == null || args.Response.StatusCode < 200 || args.Response.StatusCode >= 300) return;
+                    if (reqUrl.IndexOf("profile", StringComparison.OrdinalIgnoreCase) < 0 &&
+                        reqUrl.IndexOf("player", StringComparison.OrdinalIgnoreCase) < 0) return;
+
+                    Stream contentStream = null;
+                    try { contentStream = await args.Response.GetContentAsync(); } catch { return; }
+                    if (contentStream == null) return;
+
+                    string body = "";
+                    using (StreamReader sr = new StreamReader(contentStream, Encoding.UTF8))
+                    {
+                        body = await sr.ReadToEndAsync();
+                    }
+                    if (string.IsNullOrEmpty(body) || body.Length < 20) return;
+
+                    Dictionary<string, object> parsed = TryParseOfficialProfilePayload(body);
+                    if (parsed != null && ProfileHasAU(parsed))
+                    {
+                        string sid = activeScrapeSid;
+                        if (string.IsNullOrEmpty(sid)) sid = ExtractSteam64FromText(reqUrl) ?? ExtractSteam64FromText(body) ?? "";
+                        if (!string.IsNullOrEmpty(sid))
+                        {
+                            MergeIntoProfileCache(sid, parsed, true);
+                            var tcs = activeScrapeApiTcs;
+                            if (tcs != null && sid == activeScrapeSid)
+                                tcs.TrySetResult(parsed);
+                        }
+                    }
+                }
+                catch { }
+            };
+        }
+
+        private void EnterLoginMode()
+        {
+            isLoggingInMode = true;
+            SetSplitMode(2);
+            SetStatus("請在下方 Leetify 官方頁面完成登入，完成後將自動同步數據");
+            if (leetifyReady && webLeetify.CoreWebView2 != null)
+            {
+                webLeetify.CoreWebView2.Navigate(LEETIFY_APP_URL);
+            }
+            if (!loginPollTimer.Enabled) loginPollTimer.Start();
+        }
+
+        private async Task SwitchAccountAsync()
+        {
+            currentSteam64 = "";
+            currentUserName = "";
+            capturedBearerToken = "";
+            viewingFriendSid = "";
+            viewingFriendName = "";
+            SaveSession();
+            UpdateLoginButtonText();
+
+            try
+            {
+                if (leetifyReady && webLeetify.CoreWebView2 != null)
+                {
+                    await webLeetify.CoreWebView2.Profile.ClearBrowsingDataAsync(
+                        CoreWebView2BrowsingDataKinds.Cookies |
+                        CoreWebView2BrowsingDataKinds.LocalStorage |
+                        CoreWebView2BrowsingDataKinds.AllSite);
+                }
+            }
+            catch { }
+
+            EnterLoginMode();
+        }
+
+        private async Task PollLoginStateAsync()
+        {
+            if (!leetifyReady || webLeetify.CoreWebView2 == null) return;
+            if (!string.IsNullOrEmpty(currentSteam64) && !isLoggingInMode)
+            {
+                loginPollTimer.Stop();
+                return;
+            }
+
+            try
+            {
+                string js = @"
+(async function(){
+  try {
+    var out = { sid: '', name: '', token: '' };
+    var mUrl = (location.href || '').match(/7656119\d{10}/);
+    if (mUrl) out.sid = mUrl[0];
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i), v = localStorage.getItem(k) || '';
+        if (!out.token && v.split('.').length === 3 && v.length > 60) out.token = v.replace(/^""|""$/g,'');
+        var m = v.match(/7656119\d{10}/);
+        if (!out.sid && m) out.sid = m[0];
+      }
+    } catch(e){}
+    if (!out.sid) {
+      var a = document.querySelector('a[href*=""/app/profile/7656119""]');
+      if (a) { var ma = a.href.match(/7656119\d{10}/); if (ma) out.sid = ma[0]; }
+    }
+    return JSON.stringify(out);
+  } catch(e){ return '{}'; }
+})();";
+                string resRaw = await webLeetify.CoreWebView2.ExecuteScriptAsync(js);
+                string unescaped = UnescapeWebViewString(resRaw);
+                if (string.IsNullOrEmpty(unescaped)) return;
+
+                Dictionary<string, object> obj = jss.DeserializeObject(unescaped) as Dictionary<string, object>;
+                if (obj == null) return;
+
+                string tok = GetStr(obj, "token");
+                if (!string.IsNullOrEmpty(tok) && string.IsNullOrEmpty(capturedBearerToken))
+                    capturedBearerToken = tok.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? tok : ("Bearer " + tok);
+
+                string sid = GetStr(obj, "sid");
+                string name = GetStr(obj, "name");
+                if (!string.IsNullOrEmpty(sid) && Regex.IsMatch(sid, @"^7656119\d{10}$"))
+                {
+                    await OnLoggedInDetectedAsync(sid, name);
+                }
+            }
+            catch { }
+        }
+
+        private async Task OnLoggedInDetectedAsync(string sid, string name)
+        {
+            bool changed = (sid != currentSteam64) || isLoggingInMode;
+            currentSteam64 = sid;
+            if (!string.IsNullOrEmpty(name)) currentUserName = name;
+            isLoggingInMode = false;
+            loginPollTimer.Stop();
+            SaveSession();
+            UpdateLoginButtonText();
+
+            if (changed)
+            {
+                SetSplitMode(1);
+                await SyncUserAsync(true);
+            }
+        }
+
+        private void UpdateLoginButtonText()
+        {
+            if (this.InvokeRequired)
+            {
+                this.BeginInvoke(new Action(UpdateLoginButtonText));
+                return;
+            }
+            if (!string.IsNullOrEmpty(currentSteam64))
+            {
+                string label = string.IsNullOrEmpty(currentUserName) ? currentSteam64.Substring(Math.Max(0, currentSteam64.Length - 6)) : currentUserName;
+                if (label.Length > 10) label = label.Substring(0, 10) + "…";
+                btnLogin.Text = label;
+                btnLogin.BackColor = Color.FromArgb(32, 46, 40);
+                btnLogin.ForeColor = Color.FromArgb(120, 240, 180);
+            }
+            else
+            {
+                btnLogin.Text = "登入 Leetify";
+                btnLogin.BackColor = Color.FromArgb(248, 73, 130);
+                btnLogin.ForeColor = Color.White;
+            }
+        }
+
+        private async Task HandleDashMessageAsync(Dictionary<string, object> msg)
+        {
+            string action = GetStr(msg, "action");
+            if (action == "ready")
+            {
+                if (!string.IsNullOrEmpty(currentSteam64))
+                {
+                    if (currentMatches.Count > 0) PushDataToDash();
+                    else await SyncUserAsync(false);
+                }
+                else
+                {
+                    PostToDash(new Dictionary<string, object> { { "type", "needLogin" } });
+                }
+            }
+            else if (action == "splashDone")
+            {
+                FinishSplashAndShowMainUI();
+            }
+            else if (action == "forceSync")
+            {
+                await SyncUserAsync(true);
+            }
+            else if (action == "openLogin")
+            {
+                FinishSplashAndShowMainUI();
+                EnterLoginMode();
+            }
+            else if (action == "setManualSteam64")
+            {
+                string raw = GetStr(msg, "steam64");
+                string sid = ExtractSteam64FromText(raw);
+                if (!string.IsNullOrEmpty(sid))
+                {
+                    await OnLoggedInDetectedAsync(sid, "");
+                }
+                else
+                {
+                    PostToDash(new Dictionary<string, object> { { "type", "error" }, { "text", "請輸入正確的 17 碼 Steam64 ID 或 Leetify 個人檔案網址" } });
+                }
+            }
+            else if (action == "setApiKey")
+            {
+                string k = GetStr(msg, "apiKey").Trim();
+                if (!string.IsNullOrEmpty(k))
+                {
+                    currentApiKey = k;
+                    SaveSession();
+                    await SyncUserAsync(true);
+                }
+            }
+            else if (action == "openWeb")
+            {
+                string url = GetStr(msg, "url");
+                bool split5050 = GetBool(msg, "split5050", false);
+                if (split5050)
+                {
+                    SetSplitMode(0);
+                }
+                if (!string.IsNullOrEmpty(url) && leetifyReady && webLeetify.CoreWebView2 != null)
+                {
+                    webLeetify.CoreWebView2.Navigate(url);
+                }
+            }
+            else if (action == "loadMatchDetails")
+            {
+                int idx = GetInt(msg, "matchIndex", 0);
+                bool isFriend = GetBool(msg, "isFriend", false);
+                currentMatchIndex = idx;
+                await LoadAndDisplayMatchAsync(isFriend ? friendMatches : currentMatches, idx, false);
+            }
+            else if (action == "loadFriendMatches")
+            {
+                string fSid = ExtractSteam64FromText(GetStr(msg, "steam64"));
+                string fName = GetStr(msg, "name");
+                bool force = GetBool(msg, "force", false);
+                if (!string.IsNullOrEmpty(fSid))
+                {
+                    await SyncFriendAsync(fSid, fName, force);
+                }
+            }
+            else if (action == "exitFriendView")
+            {
+                viewingFriendSid = "";
+                viewingFriendName = "";
+                currentMatchIndex = 0;
+                PushDataToDash();
+            }
+            else if (action == "loadOverallProfile")
+            {
+                string sid = GetStr(msg, "steam64");
+                if (string.IsNullOrEmpty(sid)) sid = currentSteam64;
+                bool force = GetBool(msg, "force", false);
+                if (!string.IsNullOrEmpty(sid))
+                {
+                    Dictionary<string, object> prof = await FetchProfilePacedAsync(sid, force);
+                    if (!ProfileHasAU(prof))
+                    {
+                        int rem;
+                        if (!IsRateLimited(out rem))
+                        {
+                            Dictionary<string, object> scraped = await ScrapeSingleOfficialProfileAsync(sid, CancellationToken.None);
+                            if (scraped != null) prof = GetCachedProfile(sid) ?? scraped;
+                        }
+                    }
+                    PostToDash(new Dictionary<string, object>
+                    {
+                        { "type", "overallProfileLoaded" },
+                        { "steam64", sid },
+                        { "profile", prof }
+                    });
+                }
+            }
+            else if (action == "setLang")
+            {
+                currentLang = GetStr(msg, "lang") == "en" ? "en" : "zh";
+                ApplyToolbarLanguage();
+                SaveSession();
+            }
+            else if (action == "openGithubRepo")
+            {
+                if (leetifyReady && webLeetify.CoreWebView2 != null)
+                {
+                    SetSplitMode(2);
+                    webLeetify.CoreWebView2.Navigate(GITHUB_REPO_URL);
+                }
+            }
+            else if (action == "setAutoSync")
+            {
+                autoSyncEnabled = GetBool(msg, "enabled", true);
+                if (autoSyncTimer != null)
+                {
+                    if (autoSyncEnabled && currentSplitMode == 1) { autoSyncTimer.Stop(); autoSyncTimer.Start(); }
+                    else autoSyncTimer.Stop();
+                }
+                PostToDash(new Dictionary<string, object>
+                {
+                    { "type", "modeChanged" },
+                    { "mode", currentSplitMode },
+                    { "autoSyncRunning", autoSyncEnabled && currentSplitMode == 1 }
+                });
+                SetStatus(autoSyncEnabled ? (currentSplitMode == 1 ? "已開啟每 3 分鐘自動同步最新對局" : "已開啟自動同步（目前模式暫停，切回數據模式自動恢復）") : "已關閉自動同步");
+            }
+            else if (action == "setTheme")
+            {
+                string t = GetStr(msg, "theme");
+                if (t == "black") this.BackColor = Color.Black;
+                else if (t == "light") this.BackColor = Color.FromArgb(248, 249, 253);
+                else this.BackColor = Color.FromArgb(19, 23, 34);
+            }
+            else if (action == "previewSplashStart")
+            {
+                topBar.Visible = false;
+                split.Panel1Collapsed = false;
+                split.Panel2Collapsed = true;
+            }
+            else if (action == "previewSplashEnd")
+            {
+                topBar.Visible = true;
+                SetSplitMode(currentSplitMode);
+            }
+            else if (action == "pickSplashMedia")
+            {
+                string kind = GetStr(msg, "kind");
+                PickSplashMediaFile(kind);
+            }
+            else if (action == "searchGifs")
+            {
+                string q = GetStr(msg, "query");
+                await SearchTenorGifsAsync(q);
+            }
+            else if (action == "setAutoUpdate")
+            {
+                autoUpdateEnabled = GetBool(msg, "enabled", false);
+                SaveSession();
+                PushUpdateStateToDash(autoUpdateEnabled ? "已開啟啟動時 Git 自動更新" : "已切換為僅手動更新模式");
+                SetStatus(autoUpdateEnabled ? "已開啟 Git 自動更新" : "已關閉 Git 自動更新（可隨時手動更新）");
+            }
+            else if (action == "getUpdateState")
+            {
+                PushUpdateStateToDash("");
+            }
+            else if (action == "checkUpdates")
+            {
+                await CheckForUpdatesAsync(false);
+            }
+            else if (action == "applyUpdate")
+            {
+                await ApplyGitUpdateAsync();
+            }
+        }
+
+        private void ApplyToolbarLanguage()
+        {
+            bool en = currentLang == "en";
+            if (btnLogin != null && string.IsNullOrEmpty(currentSteam64)) btnLogin.Text = en ? "Login Leetify" : "登入 Leetify";
+            if (btnSwitchAccount != null) btnSwitchAccount.Text = en ? "Switch" : "切換帳號";
+            if (btnManualSync != null) btnManualSync.Text = en ? "Refresh" : "手動重整";
+            if (btnScrapeAU != null) btnScrapeAU.Text = en ? "Fetch A/U" : "補抓官方 A/U";
+            if (btnViewSplit != null) btnViewSplit.Text = en ? "50/50 Split" : "左右 50/50";
+            if (btnViewTop != null) btnViewTop.Text = en ? "Stats" : "數據模式";
+            if (btnViewBottom != null) btnViewBottom.Text = en ? "Web" : "網頁模式";
+        }
+
+        private void PushUpdateStateToDash(string statusText)
+        {
+            string shortSha = pendingRemoteSha.Length > 7 ? pendingRemoteSha.Substring(0, 7) : pendingRemoteSha;
+            PostToDash(new Dictionary<string, object>
+            {
+                { "type", "updateStatus" },
+                { "currentVersion", APP_VERSION },
+                { "autoUpdateEnabled", autoUpdateEnabled },
+                { "hasUpdate", pendingHasUpdate },
+                { "latestTag", string.IsNullOrEmpty(shortSha) ? "" : ("main@" + shortSha) },
+                { "checking", isCheckingUpdate },
+                { "applying", isApplyingUpdate },
+                { "statusText", statusText ?? "" },
+                { "repoUrl", GITHUB_REPO_URL }
+            });
+        }
+
+        private static string RunGitCapture(string args, out int exitCode)
+        {
+            exitCode = -1;
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = "git";
+                psi.Arguments = args;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                psi.CreateNoWindow = true;
+                using (Process p = Process.Start(psi))
+                {
+                    string stdout = p.StandardOutput.ReadToEnd();
+                    string stderr = p.StandardError.ReadToEnd();
+                    p.WaitForExit(15000);
+                    exitCode = p.ExitCode;
+                    return string.IsNullOrWhiteSpace(stdout) ? stderr : stdout;
+                }
+            }
+            catch (Exception ex)
+            {
+                return ex.Message;
+            }
+        }
+
+        private async Task CheckForUpdatesAsync(bool isAuto)
+        {
+            if (isCheckingUpdate || isApplyingUpdate) return;
+            isCheckingUpdate = true;
+            PushUpdateStateToDash("正在透過 Git 檢查遠端最新版本...");
+            if (!isAuto) SetStatus("正在透過 Git 檢查更新...");
+
+            try
+            {
+                int code = -1;
+                string output = await Task.Run(delegate { return RunGitCapture("ls-remote " + GITHUB_REPO_URL + " HEAD", out code); });
+                string remoteSha = "";
+                if (code == 0 && !string.IsNullOrWhiteSpace(output))
+                {
+                    string firstLine = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)[0];
+                    string[] parts = firstLine.Split(new[] { '\t', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length > 0) remoteSha = parts[0].Trim();
+                }
+
+                isCheckingUpdate = false;
+                if (string.IsNullOrEmpty(remoteSha))
+                {
+                    PushUpdateStateToDash("無法透過 Git 檢查更新（請確認已安裝 Git 並連接網路）");
+                    if (!isAuto) SetStatus("Git 檢查更新失敗");
+                    return;
+                }
+
+                pendingRemoteSha = remoteSha;
+                string shortSha = remoteSha.Length > 7 ? remoteSha.Substring(0, 7) : remoteSha;
+                bool foundNew = false;
+                if (string.IsNullOrEmpty(lastUpdateSha))
+                {
+                    lastUpdateSha = remoteSha;
+                    SaveSession();
+                    foundNew = false;
+                }
+                else
+                {
+                    foundNew = !string.Equals(remoteSha, lastUpdateSha, StringComparison.OrdinalIgnoreCase);
+                }
+                pendingHasUpdate = foundNew;
+
+                if (foundNew)
+                {
+                    PushUpdateStateToDash("發現 GitHub 新版本（main@" + shortSha + "），可立即更新");
+                    SetStatus("發現 GitHub 新版本 main@" + shortSha);
+                    if (isAuto && autoUpdateEnabled)
+                    {
+                        await ApplyGitUpdateAsync();
+                    }
+                }
+                else
+                {
+                    PushUpdateStateToDash("目前已是最新狀態（main@" + shortSha + "），仍可手動強制同步");
+                    if (!isAuto) SetStatus("檢查完成：目前已是最新（main@" + shortSha + "）");
+                }
+            }
+            catch (Exception ex)
+            {
+                isCheckingUpdate = false;
+                PushUpdateStateToDash("檢查更新失敗：" + ex.Message);
+                if (!isAuto) SetStatus("檢查更新失敗");
+            }
+        }
+
+        private async Task ApplyGitUpdateAsync()
+        {
+            if (isApplyingUpdate) return;
+            isApplyingUpdate = true;
+            PushUpdateStateToDash("正在透過 Git 從 GitHub 下載最新版本...");
+            SetStatus("正在從 GitHub 同步更新...");
+
+            try
+            {
+                string stageDir = Path.Combine(Path.GetTempPath(), "LeetifyStatsPC_GitStage_" + DateTime.UtcNow.Ticks.ToString());
+                int code = -1;
+                string output = await Task.Run(delegate
+                {
+                    return RunGitCapture("clone --depth 1 " + GITHUB_REPO_URL + " \"" + stageDir + "\"", out code);
+                });
+
+                if (code != 0 || !Directory.Exists(stageDir))
+                {
+                    isApplyingUpdate = false;
+                    PushUpdateStateToDash("Git 下載失敗（請確認已安裝 Git）：" + output.Trim());
+                    SetStatus("Git 更新失敗");
+                    return;
+                }
+
+                int shaCode = -1;
+                string shaOut = await Task.Run(delegate { return RunGitCapture("-C \"" + stageDir + "\" rev-parse HEAD", out shaCode); });
+                if (shaCode == 0 && !string.IsNullOrWhiteSpace(shaOut))
+                {
+                    lastUpdateSha = shaOut.Trim();
+                    pendingRemoteSha = lastUpdateSha;
+                }
+                else if (!string.IsNullOrEmpty(pendingRemoteSha))
+                {
+                    lastUpdateSha = pendingRemoteSha;
+                }
+                SaveSession();
+                SaveDiskCaches();
+
+                string psPath = Path.Combine(Path.GetTempPath(), "LeetifyStatsPC_ApplyUpdate_" + DateTime.UtcNow.Ticks.ToString() + ".ps1");
+                int myPid = Process.GetCurrentProcess().Id;
+                string safeAppDir = appDir.TrimEnd('\\').Replace("'", "''");
+                string safeStage = stageDir.Replace("'", "''");
+                string exePath = Path.Combine(appDir, "LeetifyStatsPC.exe").Replace("'", "''");
+
+                StringBuilder sb = new StringBuilder();
+                sb.AppendLine("$ErrorActionPreference = 'SilentlyContinue'");
+                sb.AppendLine("$pidToWait = " + myPid.ToString());
+                sb.AppendLine("$appDir = '" + safeAppDir + "'");
+                sb.AppendLine("$stage = '" + safeStage + "'");
+                sb.AppendLine("Wait-Process -Id $pidToWait -Timeout 15 -ErrorAction SilentlyContinue");
+                sb.AppendLine("Start-Sleep -Milliseconds 700");
+                sb.AppendLine("$allowed = @('LeetifyStatsPC.exe','LeetifyStatsPC.cs','dashboard.html','app.ico','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','README.md')");
+                sb.AppendLine("$hasExe = $false");
+                sb.AppendLine("$hasCs = $false");
+                sb.AppendLine("foreach ($f in $allowed) {");
+                sb.AppendLine("  $fp = Join-Path $stage $f");
+                sb.AppendLine("  if (Test-Path -LiteralPath $fp) {");
+                sb.AppendLine("    Copy-Item -LiteralPath $fp -Destination (Join-Path $appDir $f) -Force");
+                sb.AppendLine("    if ($f -eq 'LeetifyStatsPC.exe') { $hasExe = $true }");
+                sb.AppendLine("    if ($f -eq 'LeetifyStatsPC.cs') { $hasCs = $true }");
+                sb.AppendLine("  }");
+                sb.AppendLine("}");
+                sb.AppendLine("Get-ChildItem -LiteralPath $stage -Filter '*.bat' | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $appDir $_.Name) -Force }");
+                sb.AppendLine("if ((-not $hasExe) -and $hasCs) {");
+                sb.AppendLine("  $csc = 'C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe'");
+                sb.AppendLine("  if (Test-Path -LiteralPath $csc) {");
+                sb.AppendLine("    Push-Location $appDir");
+                sb.AppendLine("    $iconArg = if (Test-Path 'app.ico') { '/win32icon:app.ico' } else { '' }");
+                sb.AppendLine("    $args = @('/nologo','/target:winexe','/platform:x64','/optimize+')");
+                sb.AppendLine("    if ($iconArg) { $args += $iconArg }");
+                sb.AppendLine("    $args += @('/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Net.Http.dll','/r:System.Web.Extensions.dll','/r:Microsoft.Web.WebView2.Core.dll','/r:Microsoft.Web.WebView2.WinForms.dll','/out:LeetifyStatsPC.exe','LeetifyStatsPC.cs')");
+                sb.AppendLine("    & $csc @args | Out-Null");
+                sb.AppendLine("    Pop-Location");
+                sb.AppendLine("  }");
+                sb.AppendLine("}");
+                sb.AppendLine("Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue");
+                sb.AppendLine("Start-Process -FilePath '" + exePath + "' -WorkingDirectory $appDir");
+                sb.AppendLine("Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue");
+                File.WriteAllText(psPath, sb.ToString(), new UTF8Encoding(true));
+
+                PushUpdateStateToDash("更新下載完成，正在套用並重新啟動...");
+                SetStatus("正在套用更新並重新啟動...");
+
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = "powershell.exe";
+                psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + psPath + "\"";
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                Process.Start(psi);
+
+                Application.Exit();
+            }
+            catch (Exception ex)
+            {
+                isApplyingUpdate = false;
+                PushUpdateStateToDash("更新失敗：" + ex.Message);
+                SetStatus("更新失敗：" + ex.Message);
+            }
+        }
+
+        private void PickSplashMediaFile(string kind)
+        {
+            try
+            {
+                using (OpenFileDialog ofd = new OpenFileDialog())
+                {
+                    ofd.Title = kind == "mp4" ? "選擇開啟動畫影片 (MP4 / WebM)" : "選擇開啟動畫 GIF";
+                    ofd.Filter = kind == "mp4" ? "影片檔案 (*.mp4;*.webm)|*.mp4;*.webm|所有檔案 (*.*)|*.*" : "GIF 動畫 (*.gif)|*.gif|所有檔案 (*.*)|*.*";
+                    if (ofd.ShowDialog(this) == DialogResult.OK && File.Exists(ofd.FileName))
+                    {
+                        Directory.CreateDirectory(mediaDir);
+                        string ext = Path.GetExtension(ofd.FileName).ToLowerInvariant();
+                        if (string.IsNullOrEmpty(ext)) ext = kind == "mp4" ? ".mp4" : ".gif";
+                        string destName = "splash_" + DateTime.UtcNow.Ticks.ToString() + ext;
+                        string destPath = Path.Combine(mediaDir, destName);
+                        File.Copy(ofd.FileName, destPath, true);
+                        PostToDash(new Dictionary<string, object>
+                        {
+                            { "type", "splashMediaPicked" },
+                            { "kind", kind },
+                            { "url", "https://appassets.local/" + destName },
+                            { "fileName", Path.GetFileName(ofd.FileName) }
+                        });
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                PostToDash(new Dictionary<string, object> { { "type", "error" }, { "text", "讀取媒體檔案失敗：" + ex.Message } });
+            }
+        }
+
+        private async Task SearchTenorGifsAsync(string query)
+        {
+            string q = string.IsNullOrWhiteSpace(query) ? "counter strike 2" : query.Trim();
+            List<Dictionary<string, object>> items = new List<Dictionary<string, object>>();
+            try
+            {
+                string url = "https://g.tenor.com/v1/search?q=" + Uri.EscapeDataString(q) + "&key=LIVDSRZULELA&limit=16&media_filter=minimal";
+                using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, url))
+                {
+                    req.Headers.TryAddWithoutValidation("Accept", "application/json");
+                    req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
+                    using (HttpResponseMessage resp = await http.SendAsync(req))
+                    {
+                        if (resp.IsSuccessStatusCode)
+                        {
+                            string body = await resp.Content.ReadAsStringAsync();
+                            Dictionary<string, object> root = jss.DeserializeObject(body) as Dictionary<string, object>;
+                            object[] results = root != null && root.ContainsKey("results") ? root["results"] as object[] : null;
+                            if (results != null)
+                            {
+                                foreach (object obj in results)
+                                {
+                                    Dictionary<string, object> r = obj as Dictionary<string, object>;
+                                    if (r == null) continue;
+                                    object[] mediaArr = r.ContainsKey("media") ? r["media"] as object[] : null;
+                                    if (mediaArr == null || mediaArr.Length == 0) continue;
+                                    Dictionary<string, object> m0 = mediaArr[0] as Dictionary<string, object>;
+                                    if (m0 == null) continue;
+                                    Dictionary<string, object> gifObj = m0.ContainsKey("gif") ? m0["gif"] as Dictionary<string, object> : (m0.ContainsKey("mediumgif") ? m0["mediumgif"] as Dictionary<string, object> : null);
+                                    Dictionary<string, object> tinyObj = m0.ContainsKey("tinygif") ? m0["tinygif"] as Dictionary<string, object> : (m0.ContainsKey("nanogif") ? m0["nanogif"] as Dictionary<string, object> : gifObj);
+                                    string fullUrl = gifObj != null ? GetStr(gifObj, "url") : "";
+                                    string prevUrl = tinyObj != null ? GetStr(tinyObj, "url") : fullUrl;
+                                    if (!string.IsNullOrEmpty(fullUrl))
+                                    {
+                                        items.Add(new Dictionary<string, object>
+                                        {
+                                            { "title", GetStr(r, "content_description") },
+                                            { "preview", prevUrl },
+                                            { "url", fullUrl }
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            if (items.Count == 0)
+            {
+                try
+                {
+                    string slug = Regex.Replace(q.ToLowerInvariant(), "[^a-z0-9\u4e00-\u9fff]+", "-").Trim('-');
+                    if (string.IsNullOrEmpty(slug)) slug = "counter-strike";
+                    string webUrl = "https://tenor.com/search/" + Uri.EscapeDataString(slug) + "-gifs";
+                    using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, webUrl))
+                    {
+                        req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36");
+                        using (HttpResponseMessage resp = await http.SendAsync(req))
+                        {
+                            if (resp.IsSuccessStatusCode)
+                            {
+                                string html = await resp.Content.ReadAsStringAsync();
+                                HashSet<string> seen = new HashSet<string>();
+                                MatchCollection ms = Regex.Matches(html, @"https://media1?\.tenor\.com/m/[A-Za-z0-9_\-]+/[^""'<>\s]+\.gif", RegexOptions.IgnoreCase);
+                                foreach (Match m in ms)
+                                {
+                                    string u = m.Value;
+                                    if (seen.Add(u))
+                                    {
+                                        items.Add(new Dictionary<string, object>
+                                        {
+                                            { "title", q + " (Tenor)" },
+                                            { "preview", u },
+                                            { "url", u }
+                                        });
+                                        if (items.Count >= 16) break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            PostToDash(new Dictionary<string, object>
+            {
+                { "type", "gifSearchResults" },
+                { "query", q },
+                { "items", items }
+            });
+        }
+
+        private async Task SyncUserAsync(bool force)
+        {
+            if (isSyncing) return;
+            if (string.IsNullOrEmpty(currentSteam64))
+            {
+                PostToDash(new Dictionary<string, object> { { "type", "needLogin" } });
+                return;
+            }
+
+            isSyncing = true;
+            viewingFriendSid = "";
+            viewingFriendName = "";
+            PostToDash(new Dictionary<string, object> { { "type", "loading" }, { "text", "正在同步最新對局（零爆量防限流模式）..." } });
+            SetStatus("正在同步 " + currentSteam64 + " 的最新對局...");
+
+            try
+            {
+                List<object> matches = await FetchPlayerMatchesAsync(currentSteam64);
+                if (matches == null || matches.Count == 0)
+                {
+                    int rem;
+                    string errTxt = IsRateLimited(out rem)
+                        ? ("Leetify API 請求頻率受限（429），請等待約 " + rem + " 秒後再點手動重整。")
+                        : "目前查無公開對局紀錄，請確認帳號有近期對局或在下方登入 Leetify。";
+                    PostToDash(new Dictionary<string, object> { { "type", "error" }, { "text", errTxt } });
+                    SetStatus(errTxt);
+                    return;
+                }
+
+                currentMatches = matches;
+                currentMatchIndex = 0;
+
+                Dictionary<string, object> myProf = await FetchProfilePacedAsync(currentSteam64, false);
+                string profName = GetStr(myProf, "name");
+                if (!string.IsNullOrEmpty(profName))
+                {
+                    currentUserName = profName;
+                    SaveSession();
+                    UpdateLoginButtonText();
+                }
+
+                await LoadAndDisplayMatchAsync(currentMatches, 0, false);
+            }
+            catch (Exception ex)
+            {
+                PostToDash(new Dictionary<string, object> { { "type", "error" }, { "text", "同步失敗：" + ex.Message } });
+                SetStatus("同步失敗：" + ex.Message);
+            }
+            finally
+            {
+                isSyncing = false;
+            }
+        }
+
+        private async Task SyncFriendAsync(string friendSid, string friendName, bool force)
+        {
+            viewingFriendSid = friendSid;
+            viewingFriendName = friendName;
+            PostToDash(new Dictionary<string, object> { { "type", "loading" }, { "text", "正在讀取好友最近對局..." } });
+            try
+            {
+                List<object> matches = await FetchPlayerMatchesAsync(friendSid);
+                if (matches == null || matches.Count == 0)
+                {
+                    PostToDash(new Dictionary<string, object> { { "type", "error" }, { "text", "此好友目前無可讀取的近期對局（或暫時受限流影響）。" } });
+                    return;
+                }
+                Dictionary<string, object> fProf = await FetchProfilePacedAsync(friendSid, false);
+                if (string.IsNullOrEmpty(viewingFriendName))
+                    viewingFriendName = GetStr(fProf, "name");
+
+                friendMatches = matches;
+                currentMatchIndex = 0;
+                await LoadAndDisplayMatchAsync(friendMatches, 0, false);
+            }
+            catch (Exception ex)
+            {
+                PostToDash(new Dictionary<string, object> { { "type", "error" }, { "text", "讀取好友對局失敗：" + ex.Message } });
+            }
+        }
+
+        private async Task LoadAndDisplayMatchAsync(List<object> list, int idx, bool forceMatchReload)
+        {
+            if (list == null || list.Count == 0) return;
+            if (idx < 0 || idx >= list.Count) idx = 0;
+
+            Dictionary<string, object> m = list[idx] as Dictionary<string, object>;
+            if (m == null) return;
+
+            string mid = GetStr(m, "id");
+            if (string.IsNullOrEmpty(mid)) mid = GetStr(m, "match_id");
+            currentMatchId = mid;
+            if (autoSweepCts != null) { try { autoSweepCts.Cancel(); } catch { } }
+
+            if (!string.IsNullOrEmpty(mid))
+            {
+                Dictionary<string, object> details = await FetchMatchDetailsAsync(mid, forceMatchReload);
+                if (details != null)
+                {
+                    list[idx] = details;
+                    m = details;
+                }
+
+                if (leetifyReady && webLeetify.CoreWebView2 != null && !isLoggingInMode)
+                {
+                    string targetUrl = LEETIFY_MATCH_BASE + mid + "/overview";
+                    webLeetify.CoreWebView2.Navigate(targetUrl);
+                    StartMatchTableDomScraper();
+                }
+            }
+
+            RebuildNameToSidMap(m);
+            matchOfficialAU = new Dictionary<string, Dictionary<string, object>>();
+
+            PushDataToDash();
+            SaveDiskCaches();
+            SetStatus("✅ 對局已同步（零 Profile API 爆量；將自動從下方頁面 .inner 卡片與表格擷取 A/U）");
+        }
+
+        private void RebuildNameToSidMap(Dictionary<string, object> m)
+        {
+            currentMatchNameToSid.Clear();
+            if (m == null) return;
+            object[] stats = GetArray(m, "stats") ?? GetArray(m, "playerStats") ?? GetArray(m, "players");
+            if (stats == null) return;
+            foreach (object item in stats)
+            {
+                Dictionary<string, object> p = item as Dictionary<string, object>;
+                if (p == null) continue;
+                string sid = GetStr(p, "steam64_id");
+                if (string.IsNullOrEmpty(sid)) sid = GetStr(p, "steam64Id");
+                string nm = GetStr(p, "name");
+                if (string.IsNullOrEmpty(nm)) nm = GetStr(p, "username");
+                if (!string.IsNullOrEmpty(sid) && !string.IsNullOrEmpty(nm))
+                    currentMatchNameToSid[nm.Trim().ToLowerInvariant()] = sid;
+            }
+        }
+
+        private async Task ForceScrapeMissingMatchProfilesAsync()
+        {
+            StartMatchTableDomScraper();
+            int rem;
+            if (IsRateLimited(out rem))
+            {
+                SetStatus("⚠️ 目前在 Leetify 限流冷卻中（剩 " + rem + " 秒），請稍候再試");
+                return;
+            }
+
+            List<object> list = string.IsNullOrEmpty(viewingFriendSid) ? currentMatches : friendMatches;
+            if (list == null || currentMatchIndex < 0 || currentMatchIndex >= list.Count) return;
+            Dictionary<string, object> m = list[currentMatchIndex] as Dictionary<string, object>;
+            if (m == null) return;
+
+            List<string> sids = new List<string>();
+            foreach (string psid in ExtractMatchPlayerSteam64s(m))
+            {
+                if (!ProfileHasAU(GetCachedProfile(psid)))
+                    sids.Add(psid);
+            }
+
+            if (sids.Count == 0)
+            {
+                SetStatus("✅ 本場所有玩家都已有官方 Profile A/U，無需額外抓取");
+                return;
+            }
+
+            // First try triggering <leetify-cs-mini-profile> right inside Overview (zero profile page navigations!)
+            if (leetifyReady && webLeetify.CoreWebView2 != null)
+            {
+                string curUrl = webLeetify.CoreWebView2.Source ?? "";
+                if (curUrl.IndexOf("match-details/", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    if (autoSweepCts != null) { try { autoSweepCts.Cancel(); } catch { } }
+                    autoSweepCts = new CancellationTokenSource();
+                    await SweepOverviewMiniProfilesAsync(sids, autoSweepCts.Token);
+                    List<string> stillMissing = new List<string>();
+                    foreach (string psid in sids)
+                    {
+                        if (!ProfileHasAU(GetCachedProfile(psid)))
+                            stillMissing.Add(psid);
+                    }
+                    sids = stillMissing;
+                    if (sids.Count == 0)
+                    {
+                        SetStatus("✅ 已從 Overview mini-profile 補齊全部玩家官方 A/U");
+                        return;
+                    }
+                }
+            }
+
+            await ScrapeMissingProfilesSequentiallyAsync(sids);
+        }
+
+        private void TriggerAutoOverviewMiniProfileSweepIfNeeded()
+        {
+            if (isLoggingInMode || !leetifyReady || webLeetify.CoreWebView2 == null) return;
+            if (string.IsNullOrEmpty(currentMatchId) || lastAutoSweptMatchId == currentMatchId) return;
+            int rem;
+            if (IsRateLimited(out rem)) return;
+
+            List<object> list = string.IsNullOrEmpty(viewingFriendSid) ? currentMatches : friendMatches;
+            if (list == null || currentMatchIndex < 0 || currentMatchIndex >= list.Count) return;
+            Dictionary<string, object> m = list[currentMatchIndex] as Dictionary<string, object>;
+            if (m == null) return;
+
+            List<string> missing = new List<string>();
+            foreach (string psid in ExtractMatchPlayerSteam64s(m))
+            {
+                if (!ProfileHasAU(GetCachedProfile(psid)))
+                    missing.Add(psid);
+            }
+
+            lastAutoSweptMatchId = currentMatchId;
+            if (missing.Count == 0) return;
+
+            if (autoSweepCts != null)
+            {
+                try { autoSweepCts.Cancel(); } catch { }
+            }
+            autoSweepCts = new CancellationTokenSource();
+            CancellationToken ct = autoSweepCts.Token;
+            Task ignoredAuto = RunAutoOverviewSweepAsync(missing, ct);
+        }
+
+        private async Task RunAutoOverviewSweepAsync(List<string> missing, CancellationToken ct)
+        {
+            try
+            {
+                await Task.Delay(600, ct);
+                if (ct.IsCancellationRequested) return;
+                await SweepOverviewMiniProfilesAsync(missing, ct);
+                if (ct.IsCancellationRequested) return;
+
+                List<string> stillMissing = new List<string>();
+                int filled = 0;
+                foreach (string psid in missing)
+                {
+                    if (ProfileHasAU(GetCachedProfile(psid))) filled++;
+                    else stillMissing.Add(psid);
+                }
+
+                if (stillMissing.Count == 0)
+                {
+                    SetStatus("✅ 已自動補齊全部玩家官方 A/U");
+                    return;
+                }
+
+                int rem;
+                if (!ct.IsCancellationRequested && !IsRateLimited(out rem))
+                {
+                    SetStatus("🔍 Overview 已補 " + filled + " 位，自動低速補抓剩餘 " + stillMissing.Count + " 位官方 A/U...");
+                    await ScrapeMissingProfilesSequentiallyAsync(stillMissing);
+                }
+            }
+            catch { }
+        }
+
+        private async Task SweepOverviewMiniProfilesAsync(List<string> sids, CancellationToken ct)
+        {
+            if (!leetifyReady || webLeetify.CoreWebView2 == null || sids == null || sids.Count == 0) return;
+            await InstallInnerStatsObserverAsync();
+
+            for (int pass = 1; pass <= 2; pass++)
+            {
+                if (ct.IsCancellationRequested) break;
+                List<string> pending = new List<string>();
+                foreach (string psid in sids)
+                {
+                    if (!ProfileHasAU(GetCachedProfile(psid)))
+                        pending.Add(psid);
+                }
+                if (pending.Count == 0) break;
+
+                int done = 0;
+                foreach (string sid in pending)
+                {
+                    if (ct.IsCancellationRequested) return;
+                    int rem;
+                    if (IsRateLimited(out rem)) return;
+                    if (ProfileHasAU(GetCachedProfile(sid))) continue;
+                    done++;
+                    string passTag = pass > 1 ? "（重試）" : "";
+                    SetStatus("🔄 正在自動同步 Overview 玩家官方 stats" + passTag + " (" + done + "/" + pending.Count + ")...");
+                    try
+                    {
+                        string jsScroll = "(function(sid){ try {" +
+                            "var links = document.querySelectorAll('a[href*=\"/profile/' + sid + '\"]');" +
+                            "for (var i = 0; i < links.length; i++) {" +
+                            "  if (!links[i].closest('leetify-cs-mini-profile')) {" +
+                            "    links[i].scrollIntoView({ behavior: 'instant', block: 'center' });" +
+                            "    return true;" +
+                            "  }" +
+                            "}" +
+                            "return false;" +
+                            "} catch(e){ return false; } })('" + sid + "');";
+                        await webLeetify.CoreWebView2.ExecuteScriptAsync(jsScroll);
+                        await Task.Delay(140, ct);
+
+                        string jsHover = "(function(sid){ try {" +
+                            "var links = document.querySelectorAll('a[href*=\"/profile/' + sid + '\"]');" +
+                            "var a = null;" +
+                            "for (var i = 0; i < links.length; i++) { if (!links[i].closest('leetify-cs-mini-profile')) { a = links[i]; break; } }" +
+                            "if (!a) return false;" +
+                            "var rect = a.getBoundingClientRect();" +
+                            "var cx = Math.round(rect.left + Math.max(4, rect.width / 2));" +
+                            "var cy = Math.round(rect.top + Math.max(4, rect.height / 2));" +
+                            "var targets = [a];" +
+                            "if (a.parentElement) targets.push(a.parentElement);" +
+                            "var row = a.closest('tr, [role=\"row\"]');" +
+                            "var av = row ? row.querySelector('leetify-common-avatar, img') : null;" +
+                            "if (av) targets.push(av);" +
+                            "for (var t = 0; t < targets.length; t++) {" +
+                            "  targets[t].dispatchEvent(new PointerEvent('pointerenter', { bubbles: false, cancelable: true, clientX: cx, clientY: cy, view: window }));" +
+                            "  targets[t].dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, cancelable: true, clientX: cx, clientY: cy, view: window }));" +
+                            "  targets[t].dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, view: window }));" +
+                            "}" +
+                            "return true;" +
+                            "} catch(e){ return false; } })('" + sid + "');";
+                        await webLeetify.CoreWebView2.ExecuteScriptAsync(jsHover);
+
+                        for (int tick = 0; tick < 13; tick++)
+                        {
+                            if (ct.IsCancellationRequested) break;
+                            await Task.Delay(200, ct);
+                            if (IsRateLimited(out rem)) break;
+                            await webLeetify.CoreWebView2.ExecuteScriptAsync("if (window.__leetifyScanOverviewNow) window.__leetifyScanOverviewNow();");
+                            if (ProfileHasAU(GetCachedProfile(sid))) break;
+                        }
+
+                        string jsLeave = "(function(sid){ try {" +
+                            "var links = document.querySelectorAll('a[href*=\"/profile/' + sid + '\"]');" +
+                            "for (var i = 0; i < links.length; i++) {" +
+                            "  if (links[i].closest('leetify-cs-mini-profile')) continue;" +
+                            "  links[i].dispatchEvent(new MouseEvent('mouseout', { bubbles: true, cancelable: true, view: window }));" +
+                            "  links[i].dispatchEvent(new MouseEvent('mouseleave', { bubbles: false, cancelable: true, view: window }));" +
+                            "  if (links[i].parentElement) links[i].parentElement.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false, cancelable: true, view: window }));" +
+                            "}" +
+                            "} catch(e){} })('" + sid + "');";
+                        await webLeetify.CoreWebView2.ExecuteScriptAsync(jsLeave);
+                        await Task.Delay(450, ct);
+                    }
+                    catch { }
+                }
+
+                if (pass == 1 && !ct.IsCancellationRequested)
+                {
+                    try { await Task.Delay(600, ct); } catch { break; }
+                }
+            }
+
+            try
+            {
+                if (leetifyReady && webLeetify.CoreWebView2 != null)
+                    await webLeetify.CoreWebView2.ExecuteScriptAsync("window.scrollTo(0, 0);");
+            }
+            catch { }
+        }
+
+        private async Task ScrapeMissingProfilesSequentiallyAsync(List<string> sids)
+        {
+            if (scrapeCts != null)
+            {
+                try { scrapeCts.Cancel(); } catch { }
+            }
+            scrapeCts = new CancellationTokenSource();
+            CancellationToken ct = scrapeCts.Token;
+
+            int done = 0;
+            int foundCount = 0;
+            int total = sids.Count;
+
+            foreach (string sid in sids)
+            {
+                if (ct.IsCancellationRequested) break;
+                int rem;
+                if (IsRateLimited(out rem))
+                {
+                    SetStatus("⚠️ Leetify 限流冷卻中（剩 " + rem + " 秒），已自動停止補抓");
+                    break;
+                }
+
+                done++;
+                string statusMsg = "🔍 低速補抓官方 Profile .inner 數值 (" + done + "/" + total + ")...";
+                SetStatus(statusMsg);
+                PostToDash(new Dictionary<string, object> { { "type", "scrapeStatus" }, { "text", statusMsg } });
+
+                try
+                {
+                    Dictionary<string, object> scraped = await ScrapeSingleOfficialProfileAsync(sid, ct);
+                    Dictionary<string, object> merged = GetCachedProfile(sid) ?? scraped ?? new Dictionary<string, object>();
+                    merged["_scraping"] = false;
+                    merged["_scraped"] = true;
+                    merged["_cachedAt"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                    if (ProfileHasAU(merged)) foundCount++;
+
+                    PostToDash(new Dictionary<string, object>
+                    {
+                        { "type", "profileUpdated" },
+                        { "steam64", sid },
+                        { "profile", merged }
+                    });
+                }
+                catch { }
+
+                if (done < total && !ct.IsCancellationRequested)
+                {
+                    try { await Task.Delay(SCRAPE_GAP_MS, ct); } catch { break; }
+                }
+            }
+
+            SaveDiskCaches();
+            int remEnd;
+            if (!ct.IsCancellationRequested && !IsRateLimited(out remEnd))
+            {
+                string finalMsg = "✅ 官方 Profile 補抓完成（新增 " + foundCount + "/" + total + " 位）";
+                SetStatus(finalMsg);
+                PostToDash(new Dictionary<string, object> { { "type", "scrapeStatus" }, { "text", finalMsg } });
+            }
+        }
+
+        private async Task<Dictionary<string, object>> ScrapeSingleOfficialProfileAsync(string sid, CancellationToken ct)
+        {
+            if (!scraperReady || webScraper.CoreWebView2 == null) return null;
+            int rem;
+            if (IsRateLimited(out rem)) return null;
+
+            activeScrapeSid = sid;
+            activeScrapeApiTcs = new TaskCompletionSource<Dictionary<string, object>>();
+
+            try
+            {
+                webScraper.CoreWebView2.Navigate(LEETIFY_PROFILE_BASE + sid);
+            }
+            catch
+            {
+                return null;
+            }
+
+            for (int step = 0; step < 14; step++)
+            {
+                if (ct.IsCancellationRequested || IsRateLimited(out rem)) return null;
+                if (activeScrapeApiTcs.Task.IsCompleted && activeScrapeApiTcs.Task.Result != null)
+                    return GetCachedProfile(sid);
+
+                try { await Task.Delay(450, ct); } catch { return null; }
+
+                if (activeScrapeApiTcs.Task.IsCompleted && activeScrapeApiTcs.Task.Result != null)
+                    return GetCachedProfile(sid);
+
+                if (step >= 2)
+                {
+                    Dictionary<string, object> domData = await ExtractProfileFromScraperDomAsync();
+                    if (domData != null && ProfileHasAU(domData))
+                    {
+                        MergeIntoProfileCache(sid, domData, true);
+                        return GetCachedProfile(sid);
+                    }
+                }
+            }
+
+            return GetCachedProfile(sid);
+        }
+
+        // Exact parser for Leetify's <div class="inner"><div class="stats"><div class="stat"><h3>Aim</h3><div class="value">8</div>...
+        private async Task<Dictionary<string, object>> ExtractProfileFromScraperDomAsync()
+        {
+            try
+            {
+                string js = @"
+(function(){
+  try {
+    var res = { aim: 0, utility: 0, positioning: 0, clutch: 0, opening: 0, premier: 0, wins: 0, totalRecent: 0, name: '' };
+    var statEls = document.querySelectorAll('.inner .stats .stat, .stats .stat');
+    for (var i = 0; i < statEls.length; i++) {
+      var h3 = statEls[i].querySelector('h3');
+      var valEl = statEls[i].querySelector('.value');
+      if (!h3 || !valEl) continue;
+      var k = (h3.textContent || '').trim().toLowerCase();
+      var v = parseFloat((valEl.textContent || '').trim().replace('+', ''));
+      if (isNaN(v)) continue;
+      if (k === 'aim') res.aim = v;
+      else if (k === 'utility') res.utility = v;
+      else if (k === 'positioning') res.positioning = v;
+      else if (k.indexOf('clutch') >= 0) res.clutch = v;
+      else if (k.indexOf('opening') >= 0) res.opening = v;
+    }
+    var resEls = document.querySelectorAll('.inner .recent-results .result');
+    if (resEls && resEls.length) {
+      res.totalRecent = resEls.length;
+      for (var r = 0; r < resEls.length; r++) {
+        if ((resEls[r].textContent || '').trim().toUpperCase() === 'W') res.wins++;
+      }
+    }
+    var h1 = document.querySelector('h1');
+    if (h1 && h1.innerText) res.name = h1.innerText.trim().split('\n')[0];
+    var text = (document.body && document.body.innerText) ? document.body.innerText : '';
+    var premM = text.match(/(\d{1,2},\d{3})/);
+    if (premM) { var pv = parseInt(premM[1].replace(/,/g, ''), 10); if (pv >= 1000 && pv <= 45000) res.premier = pv; }
+    return JSON.stringify(res);
+  } catch(e) { return '{}'; }
+})();";
+                string raw = await webScraper.CoreWebView2.ExecuteScriptAsync(js);
+                string unescaped = UnescapeWebViewString(raw);
+                if (string.IsNullOrEmpty(unescaped)) return null;
+
+                Dictionary<string, object> d = jss.DeserializeObject(unescaped) as Dictionary<string, object>;
+                if (d == null) return null;
+
+                double aim = GetDouble(d, "aim", 0);
+                double util = GetDouble(d, "utility", 0);
+                double pos = GetDouble(d, "positioning", 0);
+                double clutch = GetDouble(d, "clutch", 0);
+                double opening = GetDouble(d, "opening", 0);
+                if (aim <= 0 && util <= 0 && pos <= 0) return null;
+
+                Dictionary<string, object> ratings = new Dictionary<string, object>
+                {
+                    { "aim", aim },
+                    { "utility", util },
+                    { "positioning", pos },
+                    { "clutch", clutch },
+                    { "opening", opening }
+                };
+                Dictionary<string, object> prof = new Dictionary<string, object>
+                {
+                    { "rating", ratings },
+                    { "scrapedRatings", ratings },
+                    { "_fromWebProfile", true },
+                    { "_scraped", true }
+                };
+                string nm = GetStr(d, "name");
+                if (!string.IsNullOrEmpty(nm)) prof["name"] = nm;
+                int prem = GetInt(d, "premier", 0);
+                if (prem >= 1000) prof["ranks"] = new Dictionary<string, object> { { "premier", prem } };
+                int tot = GetInt(d, "totalRecent", 0);
+                if (tot >= 3) prof["winrate"] = Math.Round((double)GetInt(d, "wins", 0) / tot, 3);
+                return prof;
+            }
+            catch { return null; }
+        }
+
+        private bool IsProfileCacheFresh(string sid)
+        {
+            Dictionary<string, object> cached = GetCachedProfile(sid);
+            if (cached == null) return false;
+            long ts = GetLong(cached, "_cachedAt", 0);
+            if (ts <= 0) return false;
+            long age = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - ts;
+            if (ProfileHasAU(cached)) return age < PROFILE_CACHE_TTL_SEC;
+            return age < PRIVATE_PROFILE_TTL_SEC;
+        }
+
+        private async Task<Dictionary<string, object>> FetchProfilePacedAsync(string sid, bool force)
+        {
+            if (string.IsNullOrEmpty(sid)) return new Dictionary<string, object> { { "_private", true } };
+
+            if (!force && IsProfileCacheFresh(sid))
+                return GetCachedProfile(sid);
+
+            int rem;
+            if (IsRateLimited(out rem))
+                return GetCachedProfile(sid) ?? new Dictionary<string, object> { { "_private", true } };
+
+            Dictionary<string, object> merged = GetCachedProfile(sid) ?? new Dictionary<string, object>();
+
+            string pubBody = await HttpGetPublicPacedAsync(PUBLIC_API + "/v3/profile?steam64_id=" + Uri.EscapeDataString(sid));
+            if (!string.IsNullOrEmpty(pubBody))
+            {
+                try
+                {
+                    Dictionary<string, object> pubObj = jss.DeserializeObject(pubBody) as Dictionary<string, object>;
+                    if (pubObj != null)
+                    {
+                        MergeDictionaries(merged, pubObj);
+                        merged.Remove("_private");
+                    }
+                }
+                catch { }
+            }
+            else if (merged.Count == 0 && !IsRateLimited(out rem))
+            {
+                merged["_private"] = true;
+            }
+
+            if (!IsRateLimited(out rem))
+            {
+                merged["_cachedAt"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                lock (cacheLock) { profileCache[sid] = merged; }
+            }
+            return merged;
+        }
+
+        private async Task<List<object>> FetchPlayerMatchesAsync(string sid)
+        {
+            string body = await HttpGetPublicPacedAsync(PUBLIC_API + "/v3/profile/matches?steam64_id=" + Uri.EscapeDataString(sid));
+            if (!string.IsNullOrEmpty(body))
+            {
+                try
+                {
+                    object parsed = jss.DeserializeObject(body);
+                    object[] arr = parsed as object[];
+                    if (arr != null && arr.Length > 0) return arr.ToList();
+                    Dictionary<string, object> dict = parsed as Dictionary<string, object>;
+                    if (dict != null)
+                    {
+                        object[] mArr = GetArray(dict, "matches") ?? GetArray(dict, "games");
+                        if (mArr != null && mArr.Length > 0) return mArr.ToList();
+                    }
+                }
+                catch { }
+            }
+
+            Dictionary<string, object> prof = GetCachedProfile(sid);
+            if (prof != null)
+            {
+                object[] rm = GetArray(prof, "recent_matches") ?? GetArray(prof, "games");
+                if (rm != null && rm.Length > 0) return rm.ToList();
+            }
+            return new List<object>();
+        }
+
+        private async Task<Dictionary<string, object>> FetchMatchDetailsAsync(string mid, bool force)
+        {
+            if (!force)
+            {
+                lock (cacheLock)
+                {
+                    if (matchCache.ContainsKey(mid)) return matchCache[mid];
+                }
+            }
+
+            string body = await HttpGetPublicPacedAsync(PUBLIC_API + "/v2/matches/" + Uri.EscapeDataString(mid));
+            if (!string.IsNullOrEmpty(body))
+            {
+                try
+                {
+                    Dictionary<string, object> obj = jss.DeserializeObject(body) as Dictionary<string, object>;
+                    if (obj != null)
+                    {
+                        lock (cacheLock) { matchCache[mid] = obj; }
+                        return obj;
+                    }
+                }
+                catch { }
+            }
+            return null;
+        }
+
+        private async Task<string> HttpGetPublicPacedAsync(string url)
+        {
+            int rem;
+            if (IsRateLimited(out rem)) return "";
+
+            await apiGate.WaitAsync();
+            try
+            {
+                if (IsRateLimited(out rem)) return "";
+
+                double sinceMs = (DateTime.UtcNow - lastApiCallUtc).TotalMilliseconds;
+                if (sinceMs < API_MIN_GAP_MS)
+                {
+                    await Task.Delay((int)(API_MIN_GAP_MS - sinceMs));
+                }
+                lastApiCallUtc = DateTime.UtcNow;
+
+                using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, url))
+                {
+                    if (!string.IsNullOrEmpty(currentApiKey))
+                        req.Headers.TryAddWithoutValidation("_leetify_key", currentApiKey);
+                    using (HttpResponseMessage resp = await http.SendAsync(req))
+                    {
+                        if ((int)resp.StatusCode == 429)
+                        {
+                            int retrySec = 60;
+                            try
+                            {
+                                IEnumerable<string> vals;
+                                if (resp.Headers.TryGetValues("Retry-After", out vals))
+                                {
+                                    int parsed;
+                                    if (int.TryParse(vals.FirstOrDefault(), out parsed)) retrySec = parsed;
+                                }
+                            }
+                            catch { }
+                            TriggerRateLimit(retrySec);
+                            return "";
+                        }
+                        if (!resp.IsSuccessStatusCode) return "";
+                        return await resp.Content.ReadAsStringAsync();
+                    }
+                }
+            }
+            catch
+            {
+                return "";
+            }
+            finally
+            {
+                apiGate.Release();
+            }
+        }
+
+        private void TryIngestOfficialProfileJson(string reqUrl, string body)
+        {
+            Dictionary<string, object> parsed = TryParseOfficialProfilePayload(body);
+            if (parsed == null) return;
+
+            string sid = ExtractSteam64FromText(reqUrl);
+            if (string.IsNullOrEmpty(sid)) sid = ExtractSteam64FromText(body);
+            if (string.IsNullOrEmpty(sid)) return;
+
+            MergeIntoProfileCache(sid, parsed, true);
+            Dictionary<string, object> merged = GetCachedProfile(sid);
+            if (merged != null)
+            {
+                PostToDash(new Dictionary<string, object>
+                {
+                    { "type", "profileUpdated" },
+                    { "steam64", sid },
+                    { "profile", merged }
+                });
+            }
+        }
+
+        private void TryIngestOfficialMatchJson(string body)
+        {
+            try
+            {
+                Dictionary<string, object> obj = jss.DeserializeObject(body) as Dictionary<string, object>;
+                if (obj == null) return;
+                object[] ps = GetArray(obj, "playerStats") ?? GetArray(obj, "stats") ?? GetArray(obj, "players");
+                if (ps == null || ps.Length == 0) return;
+
+                Dictionary<string, object> found = new Dictionary<string, object>();
+                foreach (object item in ps)
+                {
+                    Dictionary<string, object> p = item as Dictionary<string, object>;
+                    if (p == null) continue;
+                    string sid = GetStr(p, "steam64Id");
+                    if (string.IsNullOrEmpty(sid)) sid = GetStr(p, "steam64_id");
+                    string nm = GetStr(p, "name");
+                    if (string.IsNullOrEmpty(nm)) nm = GetStr(p, "username");
+
+                    Dictionary<string, object> r = (p.ContainsKey("ratings") ? p["ratings"] as Dictionary<string, object> : null) ??
+                                                   (p.ContainsKey("rating") ? p["rating"] as Dictionary<string, object> : null);
+                    double aim = GetDouble(r, "aim", GetDouble(p, "aim", GetDouble(p, "aimRating", GetDouble(p, "aim_rating", 0))));
+                    double util = GetDouble(r, "utility", GetDouble(p, "utility", GetDouble(p, "utilityRating", GetDouble(p, "utility_rating", 0))));
+                    if (aim > 0 || util > 0)
+                    {
+                        Dictionary<string, object> au = new Dictionary<string, object> { { "aim", aim }, { "utility", util } };
+                        if (!string.IsNullOrEmpty(sid)) { matchOfficialAU[sid] = au; found[sid] = au; }
+                        if (!string.IsNullOrEmpty(nm)) { string nk = "name:" + nm.Trim().ToLowerInvariant(); matchOfficialAU[nk] = au; found[nk] = au; }
+                    }
+                }
+
+                if (found.Count > 0)
+                {
+                    PostToDash(new Dictionary<string, object>
+                    {
+                        { "type", "matchAUUpdated" },
+                        { "matchAU", found }
+                    });
+                }
+            }
+            catch { }
+        }
+
+        private Dictionary<string, object> TryParseOfficialProfilePayload(string body)
+        {
+            try
+            {
+                Dictionary<string, object> obj = jss.DeserializeObject(body) as Dictionary<string, object>;
+                if (obj == null) return null;
+
+                Dictionary<string, object> rgr = obj.ContainsKey("recentGameRatings") ? obj["recentGameRatings"] as Dictionary<string, object> : null;
+                Dictionary<string, object> rat = obj.ContainsKey("rating") ? obj["rating"] as Dictionary<string, object> : null;
+
+                if (rgr != null && rat == null)
+                {
+                    obj["rating"] = new Dictionary<string, object>
+                    {
+                        { "aim", GetDouble(rgr, "aim", 0) },
+                        { "utility", GetDouble(rgr, "utility", 0) },
+                        { "positioning", GetDouble(rgr, "positioning", 0) },
+                        { "clutch", GetDouble(rgr, "clutch", 0) },
+                        { "opening", GetDouble(rgr, "opening", 0) }
+                    };
+                }
+
+                Dictionary<string, object> meta = obj.ContainsKey("meta") ? obj["meta"] as Dictionary<string, object> : null;
+                if (meta != null)
+                {
+                    string nm = GetStr(meta, "name");
+                    if (!string.IsNullOrEmpty(nm) && string.IsNullOrEmpty(GetStr(obj, "name")))
+                        obj["name"] = nm;
+                    string s64 = GetStr(meta, "steam64Id");
+                    if (!string.IsNullOrEmpty(s64) && string.IsNullOrEmpty(GetStr(obj, "steam64_id")))
+                        obj["steam64_id"] = s64;
+                }
+
+                return obj;
+            }
+            catch { return null; }
+        }
+
+        private bool ProfileHasAU(Dictionary<string, object> prof)
+        {
+            if (prof == null) return false;
+            string[] buckets = new string[] { "scrapedRatings", "recentGameRatings", "rating", "ratings", "stats" };
+            foreach (string b in buckets)
+            {
+                if (prof.ContainsKey(b))
+                {
+                    Dictionary<string, object> d = prof[b] as Dictionary<string, object>;
+                    if (d != null)
+                    {
+                        double a = GetDouble(d, "aim", GetDouble(d, "aim_rating", GetDouble(d, "aimRating", 0)));
+                        double u = GetDouble(d, "utility", GetDouble(d, "utility_rating", GetDouble(d, "utilityRating", 0)));
+                        if (a > 0 || u > 0) return true;
+                    }
+                }
+            }
+            return GetDouble(prof, "aim", 0) > 0 || GetDouble(prof, "utility", 0) > 0;
+        }
+
+        private void MergeIntoProfileCache(string sid, Dictionary<string, object> incoming, bool markScraped)
+        {
+            lock (cacheLock)
+            {
+                Dictionary<string, object> cur = profileCache.ContainsKey(sid) ? profileCache[sid] : new Dictionary<string, object>();
+                MergeDictionaries(cur, incoming);
+                cur.Remove("_private");
+                if (markScraped) cur["_scraped"] = true;
+                cur["_cachedAt"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                profileCache[sid] = cur;
+            }
+        }
+
+        private void MergeDictionaries(Dictionary<string, object> target, Dictionary<string, object> src)
+        {
+            if (target == null || src == null) return;
+            foreach (var kv in src)
+            {
+                if (kv.Value == null) continue;
+                Dictionary<string, object> srcSub = kv.Value as Dictionary<string, object>;
+                Dictionary<string, object> tgtSub = target.ContainsKey(kv.Key) ? target[kv.Key] as Dictionary<string, object> : null;
+                if (srcSub != null && tgtSub != null)
+                    MergeDictionaries(tgtSub, srcSub);
+                else
+                    target[kv.Key] = kv.Value;
+            }
+        }
+
+        private Dictionary<string, object> GetCachedProfile(string sid)
+        {
+            lock (cacheLock)
+            {
+                return profileCache.ContainsKey(sid) ? profileCache[sid] : null;
+            }
+        }
+
+        private List<string> ExtractMatchPlayerSteam64s(Dictionary<string, object> m)
+        {
+            HashSet<string> set = new HashSet<string>();
+            if (m == null) return set.ToList();
+            object[] stats = GetArray(m, "stats") ?? GetArray(m, "playerStats") ?? GetArray(m, "players");
+            if (stats != null)
+            {
+                foreach (object item in stats)
+                {
+                    Dictionary<string, object> p = item as Dictionary<string, object>;
+                    if (p == null) continue;
+                    string sid = GetStr(p, "steam64_id");
+                    if (string.IsNullOrEmpty(sid)) sid = GetStr(p, "steam64Id");
+                    if (!string.IsNullOrEmpty(sid)) set.Add(sid);
+                }
+            }
+            if (!string.IsNullOrEmpty(currentSteam64)) set.Add(currentSteam64);
+            return set.ToList();
+        }
+
+        private void PushDataToDash()
+        {
+            Dictionary<string, object> profsCopy = new Dictionary<string, object>();
+            lock (cacheLock)
+            {
+                foreach (var kv in profileCache) profsCopy[kv.Key] = kv.Value;
+            }
+
+            Dictionary<string, object> auCopy = new Dictionary<string, object>();
+            foreach (var kv in matchOfficialAU) auCopy[kv.Key] = kv.Value;
+
+            List<object> activeMatches = string.IsNullOrEmpty(viewingFriendSid) ? currentMatches : friendMatches;
+            PostToDash(new Dictionary<string, object>
+            {
+                { "type", "dataLoaded" },
+                { "steam64", currentSteam64 },
+                { "userName", currentUserName },
+                { "lang", currentLang },
+                { "viewingFriendSteam64", viewingFriendSid },
+                { "viewingFriendName", viewingFriendName },
+                { "matches", activeMatches },
+                { "profiles", profsCopy },
+                { "matchAU", auCopy },
+                { "currentMatchIndex", currentMatchIndex }
+            });
+        }
+
+        private void PostToDash(Dictionary<string, object> payload)
+        {
+            if (!dashReady || webDash.CoreWebView2 == null) return;
+            if (this.InvokeRequired)
+            {
+                this.BeginInvoke(new Action(delegate { PostToDash(payload); }));
+                return;
+            }
+            try
+            {
+                string json = jss.Serialize(payload);
+                webDash.CoreWebView2.PostWebMessageAsJson(json);
+            }
+            catch { }
+        }
+
+        private void SetStatus(string text)
+        {
+            if (this.InvokeRequired)
+            {
+                this.BeginInvoke(new Action(delegate { SetStatus(text); }));
+                return;
+            }
+            lblStatus.Text = text;
+        }
+
+        private void TryExtractSteamFromUrl(string url)
+        {
+            if (string.IsNullOrEmpty(url)) return;
+            if (url.IndexOf("/app/profile/", StringComparison.OrdinalIgnoreCase) >= 0 && isLoggingInMode)
+            {
+                string sid = ExtractSteam64FromText(url);
+                if (!string.IsNullOrEmpty(sid))
+                {
+                    Task ignoredLoginTask = OnLoggedInDetectedAsync(sid, "");
+                }
+            }
+        }
+
+        private void TryExtractSteamFromJwt(string bearer)
+        {
+            try
+            {
+                string tok = bearer.Replace("Bearer ", "").Trim();
+                string[] parts = tok.Split('.');
+                if (parts.Length < 2) return;
+                string payload = parts[1].Replace('-', '+').Replace('_', '/');
+                while (payload.Length % 4 != 0) payload += "=";
+                string json = Encoding.UTF8.GetString(Convert.FromBase64String(payload));
+                TryHandleLoginJson(json);
+            }
+            catch { }
+        }
+
+        private void TryHandleLoginJson(string json)
+        {
+            if (string.IsNullOrEmpty(json)) return;
+            string sid = ExtractSteam64FromText(json);
+            if (string.IsNullOrEmpty(sid)) return;
+
+            string nm = "";
+            try
+            {
+                Dictionary<string, object> d = jss.DeserializeObject(json) as Dictionary<string, object>;
+                if (d != null)
+                {
+                    nm = GetStr(d, "name");
+                    if (string.IsNullOrEmpty(nm)) nm = GetStr(d, "username");
+                }
+            }
+            catch { }
+
+            if (string.IsNullOrEmpty(currentSteam64) || isLoggingInMode)
+            {
+                this.BeginInvoke(new Action(async delegate { await OnLoggedInDetectedAsync(sid, nm); }));
+            }
+        }
+
+        private void LoadSession()
+        {
+            try
+            {
+                if (!File.Exists(sessionPath)) return;
+                Dictionary<string, object> d = jss.DeserializeObject(File.ReadAllText(sessionPath, Encoding.UTF8)) as Dictionary<string, object>;
+                if (d == null) return;
+                currentSteam64 = GetStr(d, "steam64");
+                currentUserName = GetStr(d, "userName");
+                string k = GetStr(d, "apiKey");
+                if (!string.IsNullOrEmpty(k)) currentApiKey = k;
+                string lg = GetStr(d, "lang");
+                if (!string.IsNullOrEmpty(lg)) currentLang = lg;
+                autoUpdateEnabled = GetBool(d, "autoUpdate", false);
+                lastUpdateSha = GetStr(d, "lastUpdateSha");
+            }
+            catch { }
+        }
+
+        private void SaveSession()
+        {
+            try
+            {
+                Dictionary<string, object> d = new Dictionary<string, object>
+                {
+                    { "steam64", currentSteam64 },
+                    { "userName", currentUserName },
+                    { "apiKey", currentApiKey },
+                    { "lang", currentLang },
+                    { "autoUpdate", autoUpdateEnabled },
+                    { "lastUpdateSha", lastUpdateSha }
+                };
+                File.WriteAllText(sessionPath, jss.Serialize(d), Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        private void LoadDiskCaches()
+        {
+            try
+            {
+                if (File.Exists(profileCachePath))
+                {
+                    Dictionary<string, object> d = jss.DeserializeObject(File.ReadAllText(profileCachePath, Encoding.UTF8)) as Dictionary<string, object>;
+                    if (d != null)
+                    {
+                        foreach (var kv in d)
+                        {
+                            Dictionary<string, object> val = kv.Value as Dictionary<string, object>;
+                            if (val != null) profileCache[kv.Key] = val;
+                        }
+                    }
+                }
+                if (File.Exists(matchCachePath))
+                {
+                    Dictionary<string, object> d = jss.DeserializeObject(File.ReadAllText(matchCachePath, Encoding.UTF8)) as Dictionary<string, object>;
+                    if (d != null)
+                    {
+                        foreach (var kv in d)
+                        {
+                            Dictionary<string, object> val = kv.Value as Dictionary<string, object>;
+                            if (val != null) matchCache[kv.Key] = val;
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private void SaveDiskCaches()
+        {
+            try
+            {
+                lock (cacheLock)
+                {
+                    File.WriteAllText(profileCachePath, jss.Serialize(profileCache), Encoding.UTF8);
+                    File.WriteAllText(matchCachePath, jss.Serialize(matchCache), Encoding.UTF8);
+                }
+            }
+            catch { }
+        }
+
+        private static string ExtractSteam64FromText(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            Match m = Regex.Match(text, @"7656119\d{10}");
+            return m.Success ? m.Value : "";
+        }
+
+        private string UnescapeWebViewString(string raw)
+        {
+            if (string.IsNullOrEmpty(raw) || raw == "null") return "";
+            try
+            {
+                object o = jss.DeserializeObject(raw);
+                return o != null ? o.ToString() : "";
+            }
+            catch { return raw.Trim('"'); }
+        }
+
+        private static string GetStr(Dictionary<string, object> d, string key)
+        {
+            if (d == null || !d.ContainsKey(key) || d[key] == null) return "";
+            return d[key].ToString();
+        }
+
+        private static int GetInt(Dictionary<string, object> d, string key, int def)
+        {
+            if (d == null || !d.ContainsKey(key) || d[key] == null) return def;
+            int v;
+            return int.TryParse(d[key].ToString(), out v) ? v : def;
+        }
+
+        private static long GetLong(Dictionary<string, object> d, string key, long def)
+        {
+            if (d == null || !d.ContainsKey(key) || d[key] == null) return def;
+            long v;
+            return long.TryParse(d[key].ToString(), out v) ? v : def;
+        }
+
+        private static double GetDouble(Dictionary<string, object> d, string key, double def)
+        {
+            if (d == null || !d.ContainsKey(key) || d[key] == null) return def;
+            double v;
+            return double.TryParse(d[key].ToString(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out v) ? v : def;
+        }
+
+        private static bool GetBool(Dictionary<string, object> d, string key, bool def)
+        {
+            if (d == null || !d.ContainsKey(key) || d[key] == null) return def;
+            bool v;
+            return bool.TryParse(d[key].ToString(), out v) ? v : def;
+        }
+
+        private static object[] GetArray(Dictionary<string, object> d, string key)
+        {
+            if (d == null || !d.ContainsKey(key) || d[key] == null) return null;
+            return d[key] as object[];
+        }
+
+        [STAThread]
+        public static void Main()
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new MainForm());
+        }
+    }
+}
