@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -19,6 +20,13 @@ namespace LeetifyStatsPC
 {
     public class MainForm : Form
     {
+        [DllImport("dwmapi.dll", PreserveSig = true)]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+        private const int DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 = 19;
+        private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+        private const int DWMWA_CAPTION_COLOR = 35;
+        private const int DWMWA_TEXT_COLOR = 36;
+
         private const string APP_VERSION = "V1";
         private const string GITHUB_REPO_URL = "https://github.com/KaiKai8712/LeetifyStatsPC";
         private const string PUBLIC_API = "https://api-public.cs-prod.leetify.com";
@@ -38,6 +46,7 @@ namespace LeetifyStatsPC
         private readonly string sessionPath;
         private readonly string profileCachePath;
         private readonly string matchCachePath;
+        private readonly string matchHistoryAUCachePath;
         private readonly string webDataDir;
         private readonly string mediaDir;
 
@@ -55,6 +64,9 @@ namespace LeetifyStatsPC
         private WebView2 webScraper;
         private CoreWebView2Environment sharedEnv;
 
+        private PictureBox picAvatar;
+        private string avatarLoadedUrl = "";
+        private ToolTip navTip;
         private Button btnLogin;
         private Button btnSwitchAccount;
         private Button btnManualSync;
@@ -74,6 +86,8 @@ namespace LeetifyStatsPC
         private System.Windows.Forms.Timer splashFallbackTimer;
         private System.Windows.Forms.Timer autoSyncTimer;
         private bool autoSyncEnabled = true;
+        private int autoSyncMinutes = 3;
+        private string userAccentHex = "#2962ff";
         private bool autoUpdateEnabled = false;
         private string lastUpdateSha = "";
         private bool isCheckingUpdate = false;
@@ -105,6 +119,9 @@ namespace LeetifyStatsPC
         private Dictionary<string, Dictionary<string, object>> profileCache = new Dictionary<string, Dictionary<string, object>>();
         private Dictionary<string, Dictionary<string, object>> matchCache = new Dictionary<string, Dictionary<string, object>>();
         private Dictionary<string, Dictionary<string, object>> matchOfficialAU = new Dictionary<string, Dictionary<string, object>>();
+        private Dictionary<string, Dictionary<string, object>> matchHistoryAU = new Dictionary<string, Dictionary<string, object>>();
+        private string lastStatusRaw = "";
+        private bool isScrapingMatchListAU = false;
 
         private readonly object cacheLock = new object();
         private CancellationTokenSource scrapeCts = null;
@@ -122,6 +139,7 @@ namespace LeetifyStatsPC
             sessionPath = Path.Combine(appDir, "session.json");
             profileCachePath = Path.Combine(appDir, "cache_profiles_v2.json");
             matchCachePath = Path.Combine(appDir, "cache_matches_v2.json");
+            matchHistoryAUCachePath = Path.Combine(appDir, "cache_match_au_v1.json");
             webDataDir = Path.Combine(appDir, "WebView2Data");
             mediaDir = Path.Combine(appDir, "media");
 
@@ -139,6 +157,62 @@ namespace LeetifyStatsPC
             this.FormClosing += MainForm_FormClosing;
         }
 
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            ApplyWindowTheme("dark", "#0b1120");
+        }
+
+        private void ApplyWindowTheme(string theme, string glassBgHex)
+        {
+            bool isLight = (theme == "light");
+            Color captionCol;
+            if (theme == "black") captionCol = Color.Black;
+            else if (isLight) captionCol = Color.FromArgb(248, 249, 253);
+            else if (theme == "glass" || theme == "glow-glass")
+            {
+                captionCol = Color.FromArgb(11, 17, 32);
+                try
+                {
+                    if (!string.IsNullOrEmpty(glassBgHex))
+                    {
+                        string h = glassBgHex.Trim().TrimStart('#');
+                        if (h.Length == 6)
+                        {
+                            int r = Convert.ToInt32(h.Substring(0, 2), 16);
+                            int g = Convert.ToInt32(h.Substring(2, 2), 16);
+                            int b = Convert.ToInt32(h.Substring(4, 2), 16);
+                            captionCol = Color.FromArgb(r, g, b);
+                        }
+                    }
+                }
+                catch { }
+            }
+            else captionCol = Color.FromArgb(19, 23, 34);
+
+            this.BackColor = captionCol;
+            if (topBar != null) topBar.BackColor = captionCol;
+            if (bottomBar != null) bottomBar.BackColor = captionCol;
+            if (lblStatus != null) lblStatus.ForeColor = isLight ? Color.FromArgb(71, 85, 105) : Color.FromArgb(148, 163, 184);
+            if (lblWebUrl != null) lblWebUrl.ForeColor = isLight ? Color.FromArgb(71, 85, 105) : Color.FromArgb(148, 163, 184);
+            if (btnManualSync != null) btnManualSync.ForeColor = isLight ? Color.FromArgb(30, 41, 59) : Color.FromArgb(203, 213, 225);
+
+            try
+            {
+                if (this.IsHandleCreated)
+                {
+                    int darkFlag = isLight ? 0 : 1;
+                    DwmSetWindowAttribute(this.Handle, DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkFlag, sizeof(int));
+                    DwmSetWindowAttribute(this.Handle, DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1, ref darkFlag, sizeof(int));
+                    int colorRef = captionCol.R | (captionCol.G << 8) | (captionCol.B << 16);
+                    DwmSetWindowAttribute(this.Handle, DWMWA_CAPTION_COLOR, ref colorRef, sizeof(int));
+                    int textRef = isLight ? (19 | (23 << 8) | (34 << 16)) : 0x00FFFFFF;
+                    DwmSetWindowAttribute(this.Handle, DWMWA_TEXT_COLOR, ref textRef, sizeof(int));
+                }
+            }
+            catch { }
+        }
+
         private void BuildUI()
         {
             this.Text = "Leetify Stats PC — CS2 Match & Official A/U Analyzer";
@@ -153,6 +227,10 @@ namespace LeetifyStatsPC
             {
                 try { this.Icon = new Icon(icoPath); } catch { }
             }
+            else
+            {
+                try { this.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+            }
 
             topBar = new Panel();
             topBar.Dock = DockStyle.Top;
@@ -161,25 +239,48 @@ namespace LeetifyStatsPC
             topBar.Padding = new Padding(8, 5, 8, 5);
             topBar.Visible = false;
 
-            btnLogin = MakeNavButton("登入 Leetify", Color.FromArgb(41, 98, 255), Color.White, 96);
+            navTip = new ToolTip();
+
+            picAvatar = new PictureBox();
+            picAvatar.Size = new Size(24, 24);
+            picAvatar.SizeMode = PictureBoxSizeMode.Zoom;
+            picAvatar.BackColor = Color.FromArgb(30, 34, 45);
+            picAvatar.Margin = new Padding(0, 1, 6, 0);
+            picAvatar.Visible = false;
+            picAvatar.Cursor = Cursors.Hand;
+            picAvatar.Click += delegate { EnterLoginMode(); };
+            try
+            {
+                System.Drawing.Drawing2D.GraphicsPath gp = new System.Drawing.Drawing2D.GraphicsPath();
+                gp.AddEllipse(0, 0, 23, 23);
+                picAvatar.Region = new Region(gp);
+            }
+            catch { }
+
+            btnLogin = MakeNavButton("登入 Leetify", Color.FromArgb(41, 98, 255), Color.White, 98);
             btnLogin.Click += delegate { EnterLoginMode(); };
 
             btnSwitchAccount = MakeNavButton("切換帳號", Color.FromArgb(30, 34, 45), Color.FromArgb(209, 212, 220), 74);
+            btnSwitchAccount.Visible = false;
             btnSwitchAccount.Click += async delegate { await SwitchAccountAsync(); };
 
-            btnManualSync = MakeNavButton("手動重整", Color.FromArgb(30, 34, 45), Color.FromArgb(209, 212, 220), 74);
+            btnManualSync = MakeNavButton("↻", Color.FromArgb(30, 34, 45), Color.FromArgb(220, 226, 238), 32);
+            btnManualSync.Font = new Font("Segoe UI Symbol", 10.5f, FontStyle.Bold);
             btnManualSync.Click += async delegate { await SyncUserAsync(true); };
+            navTip.SetToolTip(btnManualSync, "手動重整 / Refresh");
 
-            btnScrapeAU = MakeNavButton("補抓官方 A/U", Color.FromArgb(30, 34, 45), Color.FromArgb(209, 212, 220), 96);
+            btnScrapeAU = MakeNavButton("補抓官方 A/U", Color.FromArgb(236, 72, 153), Color.White, 96);
             btnScrapeAU.Click += async delegate { await ForceScrapeMissingMatchProfilesAsync(); };
 
-            btnViewSplit = MakeNavButton("左右 50/50", Color.FromArgb(30, 34, 45), Color.FromArgb(180, 188, 204), 80);
+            btnViewSplit = MakeNavButton("◫", Color.FromArgb(34, 40, 56), Color.FromArgb(200, 212, 230), 34);
+            btnViewSplit.Font = new Font("Segoe UI Symbol", 10f, FontStyle.Bold);
             btnViewSplit.Click += delegate { SetSplitMode(0); };
+            navTip.SetToolTip(btnViewSplit, "左右 50/50 / Split 50/50");
 
-            btnViewTop = MakeNavButton("數據模式", Color.FromArgb(41, 98, 255), Color.White, 74);
+            btnViewTop = MakeNavButton("數據模式", Color.FromArgb(6, 182, 212), Color.FromArgb(10, 14, 24), 74);
             btnViewTop.Click += delegate { SetSplitMode(1); };
 
-            btnViewBottom = MakeNavButton("網頁模式", Color.FromArgb(30, 34, 45), Color.FromArgb(180, 188, 204), 74);
+            btnViewBottom = MakeNavButton("網頁模式", Color.FromArgb(34, 40, 56), Color.FromArgb(200, 212, 230), 74);
             btnViewBottom.Click += delegate { SetSplitMode(2); };
 
             lblStatus = new Label();
@@ -188,6 +289,7 @@ namespace LeetifyStatsPC
             lblStatus.TextAlign = ContentAlignment.MiddleRight;
             lblStatus.ForeColor = Color.FromArgb(120, 123, 134);
             lblStatus.Font = new Font("Segoe UI", 8.5f);
+            lblStatus.Padding = new Padding(0, 0, 8, 0);
             lblStatus.Text = "準備初始化...";
 
             FlowLayoutPanel leftFlow = new FlowLayoutPanel();
@@ -195,16 +297,24 @@ namespace LeetifyStatsPC
             leftFlow.AutoSize = true;
             leftFlow.WrapContents = false;
             leftFlow.FlowDirection = FlowDirection.LeftToRight;
+            leftFlow.Controls.Add(picAvatar);
             leftFlow.Controls.Add(btnLogin);
-            leftFlow.Controls.Add(btnSwitchAccount);
             leftFlow.Controls.Add(btnManualSync);
             leftFlow.Controls.Add(btnScrapeAU);
-            leftFlow.Controls.Add(btnViewSplit);
-            leftFlow.Controls.Add(btnViewTop);
-            leftFlow.Controls.Add(btnViewBottom);
+
+            FlowLayoutPanel rightFlow = new FlowLayoutPanel();
+            rightFlow.Dock = DockStyle.Right;
+            rightFlow.AutoSize = true;
+            rightFlow.WrapContents = false;
+            rightFlow.FlowDirection = FlowDirection.LeftToRight;
+            rightFlow.Controls.Add(btnViewSplit);
+            rightFlow.Controls.Add(btnViewTop);
+            rightFlow.Controls.Add(btnViewBottom);
 
             topBar.Controls.Add(lblStatus);
             topBar.Controls.Add(leftFlow);
+            topBar.Controls.Add(rightFlow);
+            UpdateFetchAUButtonColor(userAccentHex);
             ApplyToolbarLanguage();
 
             split = new SplitContainer();
@@ -240,7 +350,9 @@ namespace LeetifyStatsPC
                     webLeetify.CoreWebView2.GoForward();
             };
 
-            btnReloadWeb = MakeNavButton("重整網頁", Color.FromArgb(42, 48, 66), Color.White, 76);
+            btnReloadWeb = MakeNavButton("↻", Color.FromArgb(42, 48, 66), Color.White, 34);
+            btnReloadWeb.Font = new Font("Segoe UI Symbol", 10.5f, FontStyle.Bold);
+            navTip.SetToolTip(btnReloadWeb, "重整網頁 / Reload");
             btnReloadWeb.Click += delegate
             {
                 if (leetifyReady && webLeetify.CoreWebView2 != null)
@@ -333,12 +445,13 @@ namespace LeetifyStatsPC
                     split.Panel2Collapsed = false;
                 }
             }
-            Color activeBg = Color.FromArgb(41, 98, 255);
-            Color idleBg = Color.FromArgb(30, 34, 45);
-            Color idleFg = Color.FromArgb(180, 188, 204);
-            if (btnViewSplit != null) { btnViewSplit.BackColor = mode == 0 ? activeBg : idleBg; btnViewSplit.ForeColor = mode == 0 ? Color.White : idleFg; }
-            if (btnViewTop != null) { btnViewTop.BackColor = mode == 1 ? activeBg : idleBg; btnViewTop.ForeColor = mode == 1 ? Color.White : idleFg; }
-            if (btnViewBottom != null) { btnViewBottom.BackColor = mode == 2 ? activeBg : idleBg; btnViewBottom.ForeColor = mode == 2 ? Color.White : idleFg; }
+            Color activeBg = Color.FromArgb(6, 182, 212);
+            Color activeFg = Color.FromArgb(10, 14, 24);
+            Color idleBg = Color.FromArgb(34, 40, 56);
+            Color idleFg = Color.FromArgb(200, 212, 230);
+            if (btnViewSplit != null) { btnViewSplit.BackColor = mode == 0 ? activeBg : idleBg; btnViewSplit.ForeColor = mode == 0 ? activeFg : idleFg; }
+            if (btnViewTop != null) { btnViewTop.BackColor = mode == 1 ? activeBg : idleBg; btnViewTop.ForeColor = mode == 1 ? activeFg : idleFg; }
+            if (btnViewBottom != null) { btnViewBottom.BackColor = mode == 2 ? activeBg : idleBg; btnViewBottom.ForeColor = mode == 2 ? activeFg : idleFg; }
 
             // Auto-sync policy: 50/50 & Web modes stop 3m timer; returning to Data mode (or Web->50/50) refreshes once then resumes 3m in Data mode.
             if (autoSyncTimer != null)
@@ -1056,6 +1169,7 @@ namespace LeetifyStatsPC
                     if (!kv.Key.StartsWith("name:", StringComparison.OrdinalIgnoreCase)) sidCount++;
                 }
             }
+            RecordCurrentPlayerMatchHistoryAU(parsed);
             PostToDash(new Dictionary<string, object>
             {
                 { "type", "matchAUUpdated" },
@@ -1109,9 +1223,9 @@ namespace LeetifyStatsPC
       return parts.join(' ').trim().toLowerCase();
     }
     function parseNum(el) {
-      if (!el) return 0;
+      if (!el) return null;
       var m = (el.innerText || el.textContent || '').trim().match(/\d+(?:\.\d+)?/);
-      return m ? parseFloat(m[0]) : 0;
+      return m ? parseFloat(m[0]) : null;
     }
     function processRows(headers, rows) {
       var aimIdx = -1, utilIdx = -1;
@@ -1137,8 +1251,10 @@ namespace LeetifyStatsPC
         var utilCell = (utilIdx >= 0 && cells.length > utilIdx) ? cells[utilIdx] : row.querySelector('td[class*=""util""], [role=""cell""][class*=""util""]');
         var aimVal = parseNum(aimCell);
         var utilVal = parseNum(utilCell);
-        if (aimVal > 0 || utilVal > 0) {
-          var rec = { aim: aimVal, utility: utilVal };
+        if (aimVal !== null || utilVal !== null) {
+          var rec = {};
+          if (aimVal !== null) rec.aim = aimVal;
+          if (utilVal !== null) rec.utility = utilVal;
           if (sid) out[sid] = rec;
           if (rawName) out['name:' + rawName.toLowerCase()] = rec;
         }
@@ -1177,6 +1293,7 @@ namespace LeetifyStatsPC
                                 if (!kv.Key.StartsWith("name:", StringComparison.OrdinalIgnoreCase)) sidCount++;
                             }
                         }
+                        RecordCurrentPlayerMatchHistoryAU(parsed);
                         PostToDash(new Dictionary<string, object>
                         {
                             { "type", "matchAUUpdated" },
@@ -1363,16 +1480,79 @@ namespace LeetifyStatsPC
             if (!string.IsNullOrEmpty(currentSteam64))
             {
                 string label = string.IsNullOrEmpty(currentUserName) ? currentSteam64.Substring(Math.Max(0, currentSteam64.Length - 6)) : currentUserName;
-                if (label.Length > 10) label = label.Substring(0, 10) + "…";
+                if (label.Length > 12) label = label.Substring(0, 12) + "…";
                 btnLogin.Text = label;
                 btnLogin.BackColor = Color.FromArgb(32, 46, 40);
                 btnLogin.ForeColor = Color.FromArgb(120, 240, 180);
+                Dictionary<string, object> myProf = GetCachedProfile(currentSteam64);
+                string avUrl = myProf != null ? GetStr(myProf, "steamAvatarUrl") : "";
+                if (!string.IsNullOrEmpty(avUrl) && avUrl != avatarLoadedUrl)
+                {
+                    Task ignoredAv = LoadUserAvatarAsync(avUrl);
+                }
             }
             else
             {
-                btnLogin.Text = "登入 Leetify";
+                btnLogin.Text = currentLang == "en" ? "Login Leetify" : "登入 Leetify";
                 btnLogin.BackColor = Color.FromArgb(248, 73, 130);
                 btnLogin.ForeColor = Color.White;
+                if (picAvatar != null) picAvatar.Visible = false;
+            }
+        }
+
+        private async Task LoadUserAvatarAsync(string url)
+        {
+            try
+            {
+                avatarLoadedUrl = url;
+                byte[] data = await http.GetByteArrayAsync(url);
+                if (data == null || data.Length < 64) return;
+                MemoryStream ms = new MemoryStream(data);
+                Image img = Image.FromStream(ms);
+                this.BeginInvoke(new Action(delegate
+                {
+                    if (picAvatar != null)
+                    {
+                        picAvatar.Image = img;
+                        picAvatar.Visible = true;
+                    }
+                }));
+            }
+            catch { }
+        }
+
+        private void UpdateFetchAUButtonColor(string accentHex)
+        {
+            if (btnScrapeAU == null) return;
+            userAccentHex = string.IsNullOrEmpty(accentHex) ? "#2962ff" : accentHex.Trim();
+            Color pink = Color.FromArgb(236, 72, 153);
+            Color target = pink;
+            Color fg = Color.White;
+            try
+            {
+                string h = userAccentHex.TrimStart('#');
+                if (h.Length == 6)
+                {
+                    int r = Convert.ToInt32(h.Substring(0, 2), 16);
+                    int g = Convert.ToInt32(h.Substring(2, 2), 16);
+                    int b = Convert.ToInt32(h.Substring(4, 2), 16);
+                    double dist = Math.Sqrt((r - pink.R) * (r - pink.R) + (g - pink.G) * (g - pink.G) + (b - pink.B) * (b - pink.B));
+                    if (dist < 105.0)
+                    {
+                        target = Color.FromArgb(245, 158, 11);
+                        fg = Color.FromArgb(15, 18, 28);
+                    }
+                }
+            }
+            catch { }
+            if (this.InvokeRequired)
+            {
+                this.BeginInvoke(new Action(delegate { btnScrapeAU.BackColor = target; btnScrapeAU.ForeColor = fg; }));
+            }
+            else
+            {
+                btnScrapeAU.BackColor = target;
+                btnScrapeAU.ForeColor = fg;
             }
         }
 
@@ -1472,7 +1652,7 @@ namespace LeetifyStatsPC
                 if (!string.IsNullOrEmpty(sid))
                 {
                     Dictionary<string, object> prof = await FetchProfilePacedAsync(sid, force);
-                    if (!ProfileHasAU(prof))
+                    if (force || !ProfileHasAU(prof) || !ProfileHasRichWebStats(prof))
                     {
                         int rem;
                         if (!IsRateLimited(out rem))
@@ -1503,11 +1683,33 @@ namespace LeetifyStatsPC
                     webLeetify.CoreWebView2.Navigate(GITHUB_REPO_URL);
                 }
             }
+            else if (action == "switchAccount")
+            {
+                await SwitchAccountAsync();
+            }
+            else if (action == "accentColorChanged")
+            {
+                UpdateFetchAUButtonColor(GetStr(msg, "hex"));
+            }
+            else if (action == "setSyncInterval")
+            {
+                int mins = (int)Math.Round(GetDouble(msg, "minutes", 3));
+                if (mins < 1) mins = 1;
+                if (mins > 30) mins = 30;
+                autoSyncMinutes = mins;
+                if (autoSyncTimer != null)
+                {
+                    autoSyncTimer.Interval = autoSyncMinutes * 60 * 1000;
+                    if (autoSyncEnabled && currentSplitMode == 1) { autoSyncTimer.Stop(); autoSyncTimer.Start(); }
+                }
+                SetStatus("自動同步間隔已更新為每 " + autoSyncMinutes + " 分鐘");
+            }
             else if (action == "setAutoSync")
             {
                 autoSyncEnabled = GetBool(msg, "enabled", true);
                 if (autoSyncTimer != null)
                 {
+                    autoSyncTimer.Interval = autoSyncMinutes * 60 * 1000;
                     if (autoSyncEnabled && currentSplitMode == 1) { autoSyncTimer.Stop(); autoSyncTimer.Start(); }
                     else autoSyncTimer.Stop();
                 }
@@ -1517,14 +1719,13 @@ namespace LeetifyStatsPC
                     { "mode", currentSplitMode },
                     { "autoSyncRunning", autoSyncEnabled && currentSplitMode == 1 }
                 });
-                SetStatus(autoSyncEnabled ? (currentSplitMode == 1 ? "已開啟每 3 分鐘自動同步最新對局" : "已開啟自動同步（目前模式暫停，切回數據模式自動恢復）") : "已關閉自動同步");
+                SetStatus(autoSyncEnabled ? (currentSplitMode == 1 ? ("已開啟每 " + autoSyncMinutes + " 分鐘自動同步最新對局") : "已開啟自動同步（目前模式暫停，切回數據模式自動恢復）") : "已關閉自動同步");
             }
             else if (action == "setTheme")
             {
                 string t = GetStr(msg, "theme");
-                if (t == "black") this.BackColor = Color.Black;
-                else if (t == "light") this.BackColor = Color.FromArgb(248, 249, 253);
-                else this.BackColor = Color.FromArgb(19, 23, 34);
+                string gbg = GetStr(msg, "glassBg");
+                ApplyWindowTheme(t, gbg);
             }
             else if (action == "previewSplashStart")
             {
@@ -1568,16 +1769,25 @@ namespace LeetifyStatsPC
             }
         }
 
+        private static bool ProfileHasRichWebStats(Dictionary<string, object> p)
+        {
+            if (p == null) return false;
+            return p.ContainsKey("kdRatio") || p.ContainsKey("flashbangThrown") || p.ContainsKey("leetifyRatingCategories");
+        }
+
         private void ApplyToolbarLanguage()
         {
             bool en = currentLang == "en";
             if (btnLogin != null && string.IsNullOrEmpty(currentSteam64)) btnLogin.Text = en ? "Login Leetify" : "登入 Leetify";
-            if (btnSwitchAccount != null) btnSwitchAccount.Text = en ? "Switch" : "切換帳號";
-            if (btnManualSync != null) btnManualSync.Text = en ? "Refresh" : "手動重整";
+            if (btnManualSync != null) btnManualSync.Text = "↻";
             if (btnScrapeAU != null) btnScrapeAU.Text = en ? "Fetch A/U" : "補抓官方 A/U";
-            if (btnViewSplit != null) btnViewSplit.Text = en ? "50/50 Split" : "左右 50/50";
+            if (btnViewSplit != null) btnViewSplit.Text = "◫";
             if (btnViewTop != null) btnViewTop.Text = en ? "Stats" : "數據模式";
             if (btnViewBottom != null) btnViewBottom.Text = en ? "Web" : "網頁模式";
+            if (lblStatus != null && !string.IsNullOrEmpty(lastStatusRaw))
+            {
+                lblStatus.Text = en ? TranslateStatusToEn(lastStatusRaw) : lastStatusRaw;
+            }
         }
 
         private void PushUpdateStateToDash(string statusText)
@@ -2033,6 +2243,139 @@ namespace LeetifyStatsPC
             PushDataToDash();
             SaveDiskCaches();
             SetStatus("✅ 對局已同步（零 Profile API 爆量；將自動從下方頁面 .inner 卡片與表格擷取 A/U）");
+            if (string.IsNullOrEmpty(viewingFriendSid) && !string.IsNullOrEmpty(currentSteam64))
+            {
+                Task ignoredListTask = ScrapeMatchListAUAsync();
+            }
+        }
+
+        private void RecordCurrentPlayerMatchHistoryAU(Dictionary<string, object> parsed)
+        {
+            if (parsed == null || !string.IsNullOrEmpty(viewingFriendSid) || string.IsNullOrEmpty(currentMatchId) || string.IsNullOrEmpty(currentSteam64)) return;
+            Dictionary<string, object> mine = null;
+            if (parsed.ContainsKey(currentSteam64)) mine = parsed[currentSteam64] as Dictionary<string, object>;
+            if (mine == null && !string.IsNullOrEmpty(currentUserName))
+            {
+                string nk = "name:" + currentUserName.Trim().ToLowerInvariant();
+                if (parsed.ContainsKey(nk)) mine = parsed[nk] as Dictionary<string, object>;
+            }
+            if (mine != null)
+            {
+                lock (cacheLock)
+                {
+                    matchHistoryAU[currentMatchId] = mine;
+                }
+                SaveDiskCaches();
+                PostToDash(new Dictionary<string, object>
+                {
+                    { "type", "matchHistoryAUUpdated" },
+                    { "matchHistoryAU", new Dictionary<string, object> { { currentMatchId, mine } } }
+                });
+            }
+        }
+
+        private async Task ScrapeMatchListAUAsync()
+        {
+            if (isScrapingMatchListAU || !scraperReady || webScraper.CoreWebView2 == null) return;
+            int rem;
+            if (IsRateLimited(out rem)) return;
+            isScrapingMatchListAU = true;
+            try
+            {
+                webScraper.CoreWebView2.Navigate(LEETIFY_MATCHES_URL);
+                string js = @"
+(function(){
+  try {
+    var out = {};
+    function hTxt(el) { return (el ? (el.innerText || el.textContent || '') : '').trim().toLowerCase(); }
+    function pNum(el) { if (!el) return null; var m = (el.innerText || el.textContent || '').trim().match(/\d+(?:\.\d+)?/); return m ? parseFloat(m[0]) : null; }
+    var tables = document.querySelectorAll('table');
+    for (var t = 0; t < tables.length; t++) {
+      var ths = tables[t].querySelectorAll('thead th, tr:first-child th');
+      var trs = tables[t].querySelectorAll('tbody tr');
+      if (!trs.length) continue;
+      var iDate=-1, iMap=-1, iRat=-1, iK=-1, iD=-1, iAim=-1, iUtil=-1;
+      for (var hi = 0; hi < ths.length; hi++) {
+        var h = hTxt(ths[hi]);
+        if (iDate < 0 && (h.indexOf('date') >= 0 || h.indexOf('time') >= 0)) iDate = hi;
+        if (iMap < 0 && h.indexOf('map') >= 0) iMap = hi;
+        if (iRat < 0 && h.indexOf('rating') >= 0) iRat = hi;
+        if (iK < 0 && (h === 'k' || h === 'kills')) iK = hi;
+        if (iD < 0 && (h === 'd' || h === 'deaths')) iD = hi;
+        if (iAim < 0 && h === 'aim') iAim = hi;
+        if (iUtil < 0 && (h === 'utility' || h === 'util')) iUtil = hi;
+      }
+      if (iAim < 0 && iUtil < 0) continue;
+      for (var ri = 0; ri < trs.length; ri++) {
+        var row = trs[ri];
+        var tds = row.querySelectorAll('td');
+        if (!tds.length) continue;
+        var aimV = iAim >= 0 && tds.length > iAim ? pNum(tds[iAim]) : null;
+        var utilV = iUtil >= 0 && tds.length > iUtil ? pNum(tds[iUtil]) : null;
+        if (aimV === null && utilV === null) continue;
+        var rec = {};
+        if (aimV !== null) rec.aim = Math.round(aimV);
+        if (utilV !== null) rec.utility = Math.round(utilV);
+        var a = row.querySelector('a[href*=""/match-details/""]') || (row.closest ? row.closest('a[href*=""/match-details/""]') : null);
+        if (a && a.href) {
+          var mm = a.href.match(/match-details\/([0-9a-f\-]{30,})/i);
+          if (mm) out[mm[1]] = rec;
+        }
+        var mapStr = (iMap >= 0 && tds.length > iMap ? (tds[iMap].innerText || '') : '').replace(/^de_/i,'').replace(/\s+/g,'').toUpperCase();
+        var kV = iK >= 0 && tds.length > iK ? pNum(tds[iK]) : null;
+        var dV = iD >= 0 && tds.length > iD ? pNum(tds[iD]) : null;
+        var ratTxt = iRat >= 0 && tds.length > iRat ? (tds[iRat].innerText || '').trim() : '';
+        var rm = ratTxt.match(/([+-]?\d+(?:\.\d+)?)/);
+        if (mapStr && kV !== null && dV !== null && rm) {
+          var rNum = parseFloat(rm[1]);
+          if (!isNaN(rNum)) out[mapStr + '|' + Math.round(kV) + '|' + Math.round(dV) + '|' + rNum.toFixed(2)] = rec;
+        }
+        var dtTxt = iDate >= 0 && tds.length > iDate ? (tds[iDate].innerText || '') : (row.innerText || '');
+        var dm = dtTxt.match(/(20\d\d)[\-\/](\d{1,2})[\-\/](\d{1,2})/) || dtTxt.match(/(\d{1,2})[\-\/](\d{1,2})[\-\/](20\d\d)/);
+        if (mapStr && kV !== null && dV !== null && dm) {
+          var yy = dm[1].length === 4 ? dm[1] : dm[3];
+          var mo = ('0' + (dm[1].length === 4 ? dm[2] : dm[1])).slice(-2);
+          var da = ('0' + (dm[1].length === 4 ? dm[3] : dm[2])).slice(-2);
+          out[yy + '-' + mo + '-' + da + '|' + mapStr + '|' + Math.round(kV) + '|' + Math.round(dV)] = rec;
+          out[mo + '/' + da + '|' + mapStr + '|' + Math.round(kV) + '|' + Math.round(dV)] = rec;
+        }
+      }
+    }
+    return JSON.stringify(out);
+  } catch(e) { return '{}'; }
+})();";
+                for (int attempt = 0; attempt < 10; attempt++)
+                {
+                    await Task.Delay(900);
+                    if (IsRateLimited(out rem)) return;
+                    string raw = await webScraper.CoreWebView2.ExecuteScriptAsync(js);
+                    string unescaped = UnescapeWebViewString(raw);
+                    if (string.IsNullOrEmpty(unescaped) || unescaped == "{}") continue;
+                    Dictionary<string, object> parsed = jss.DeserializeObject(unescaped) as Dictionary<string, object>;
+                    if (parsed != null && parsed.Count > 0)
+                    {
+                        Dictionary<string, object> copy = new Dictionary<string, object>();
+                        lock (cacheLock)
+                        {
+                            foreach (var kv in parsed)
+                            {
+                                Dictionary<string, object> rec = kv.Value as Dictionary<string, object>;
+                                if (rec != null) matchHistoryAU[kv.Key] = rec;
+                            }
+                            foreach (var kv in matchHistoryAU) copy[kv.Key] = kv.Value;
+                        }
+                        SaveDiskCaches();
+                        PostToDash(new Dictionary<string, object>
+                        {
+                            { "type", "matchHistoryAUUpdated" },
+                            { "matchHistoryAU", copy }
+                        });
+                        break;
+                    }
+                }
+            }
+            catch { }
+            finally { isScrapingMatchListAU = false; }
         }
 
         private void RebuildNameToSidMap(Dictionary<string, object> m)
@@ -2807,6 +3150,11 @@ namespace LeetifyStatsPC
 
             Dictionary<string, object> auCopy = new Dictionary<string, object>();
             foreach (var kv in matchOfficialAU) auCopy[kv.Key] = kv.Value;
+            Dictionary<string, object> histAuCopy = new Dictionary<string, object>();
+            lock (cacheLock)
+            {
+                foreach (var kv in matchHistoryAU) histAuCopy[kv.Key] = kv.Value;
+            }
 
             List<object> activeMatches = string.IsNullOrEmpty(viewingFriendSid) ? currentMatches : friendMatches;
             PostToDash(new Dictionary<string, object>
@@ -2820,6 +3168,7 @@ namespace LeetifyStatsPC
                 { "matches", activeMatches },
                 { "profiles", profsCopy },
                 { "matchAU", auCopy },
+                { "matchHistoryAU", histAuCopy },
                 { "currentMatchIndex", currentMatchIndex }
             });
         }
@@ -2840,6 +3189,43 @@ namespace LeetifyStatsPC
             catch { }
         }
 
+        private static string TranslateStatusToEn(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            string s = text;
+            string[,] map = new string[,] {
+                { "對局已同步（零 Profile API 爆量；將自動從下方頁面 .inner 卡片與表格擷取 A/U）", "Match synced (auto-extracting official A/U & stats from Leetify)" },
+                { "已從 Overview 頁面同步 ", "Synced match A/U for " },
+                { " 位玩家當場 A/U，正在背景自動同步官方 stats...", " players from Overview, syncing official stats..." },
+                { " 位玩家當場 A/U，正在自動補抓官方 A/U...", " players from Overview, fetching official A/U..." },
+                { "已從 Overview mini-profile 擷取 ", "Fetched official stats for " },
+                { " 位玩家官方 stats", " players from Overview mini-profile" },
+                { "目前在 Leetify 限流冷卻中（剩 ", "Leetify rate-limit cooldown (" },
+                { " 秒），請稍候再試", "s remaining), please wait" },
+                { "正在同步對局資料...", "Syncing match data..." },
+                { "正在載入對局詳細數據...", "Loading match details..." },
+                { "已偵測到登入帳號", "Signed-in account detected" },
+                { "請登入 Leetify 帳號", "Please sign in to Leetify" },
+                { "已完成官方 A/U 補抓", "Official A/U fetch complete" },
+                { "正在補抓官方 A/U", "Fetching official A/U" },
+                { "同步完成", "Sync complete" },
+                { "讀取失敗", "Load failed" },
+                { "已更新至最新版本", "Updated to latest version" },
+                { "已是最新版本", "Already up to date" }
+            };
+            for (int i = 0; i < map.GetLength(0); i++)
+            {
+                if (s.IndexOf(map[i, 0], StringComparison.Ordinal) >= 0)
+                    s = s.Replace(map[i, 0], map[i, 1]);
+            }
+            if (Regex.IsMatch(s, @"[\u4e00-\u9fff]"))
+            {
+                s = Regex.Replace(s, @"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+", " ").Trim();
+                if (string.IsNullOrEmpty(s)) s = "Ready";
+            }
+            return s;
+        }
+
         private void SetStatus(string text)
         {
             if (this.InvokeRequired)
@@ -2847,7 +3233,8 @@ namespace LeetifyStatsPC
                 this.BeginInvoke(new Action(delegate { SetStatus(text); }));
                 return;
             }
-            lblStatus.Text = text;
+            lastStatusRaw = text ?? "";
+            lblStatus.Text = currentLang == "en" ? TranslateStatusToEn(lastStatusRaw) : lastStatusRaw;
         }
 
         private void TryExtractSteamFromUrl(string url)
@@ -2967,6 +3354,18 @@ namespace LeetifyStatsPC
                         }
                     }
                 }
+                if (File.Exists(matchHistoryAUCachePath))
+                {
+                    Dictionary<string, object> d = jss.DeserializeObject(File.ReadAllText(matchHistoryAUCachePath, Encoding.UTF8)) as Dictionary<string, object>;
+                    if (d != null)
+                    {
+                        foreach (var kv in d)
+                        {
+                            Dictionary<string, object> val = kv.Value as Dictionary<string, object>;
+                            if (val != null) matchHistoryAU[kv.Key] = val;
+                        }
+                    }
+                }
             }
             catch { }
         }
@@ -2979,6 +3378,7 @@ namespace LeetifyStatsPC
                 {
                     File.WriteAllText(profileCachePath, jss.Serialize(profileCache), Encoding.UTF8);
                     File.WriteAllText(matchCachePath, jss.Serialize(matchCache), Encoding.UTF8);
+                    File.WriteAllText(matchHistoryAUCachePath, jss.Serialize(matchHistoryAU), Encoding.UTF8);
                 }
             }
             catch { }
