@@ -701,12 +701,43 @@ namespace LeetifyStatsPC
 
         private async void MainForm_Load(object sender, EventArgs e)
         {
-            topBar.Visible = false;
+            string initPrefsRaw = "";
+            string initSplashMode = "bw";
+            int initSplashDur = 3000;
+            try
+            {
+                if (File.Exists(prefsPath))
+                {
+                    initPrefsRaw = File.ReadAllText(prefsPath, Encoding.UTF8);
+                    Dictionary<string, object> pObj = jss.DeserializeObject(initPrefsRaw) as Dictionary<string, object>;
+                    if (pObj != null && pObj.ContainsKey("splash"))
+                    {
+                        Dictionary<string, object> spObj = pObj["splash"] as Dictionary<string, object>;
+                        if (spObj != null)
+                        {
+                            string sm = GetStr(spObj, "mode");
+                            if (!string.IsNullOrEmpty(sm)) initSplashMode = sm.ToLowerInvariant();
+                            initSplashDur = GetInt(spObj, "duration", 3000);
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            if (initSplashMode == "off")
+            {
+                splashFinished = true;
+                topBar.Visible = true;
+            }
+            else
+            {
+                topBar.Visible = false;
+                splashFallbackTimer = new System.Windows.Forms.Timer();
+                splashFallbackTimer.Interval = (initSplashMode == "mp4" && initSplashDur == 0) ? 30000 : 9000;
+                splashFallbackTimer.Tick += delegate { FinishSplashAndShowMainUI(); };
+                splashFallbackTimer.Start();
+            }
             SetSplitMode(1);
-            splashFallbackTimer = new System.Windows.Forms.Timer();
-            splashFallbackTimer.Interval = 9000;
-            splashFallbackTimer.Tick += delegate { FinishSplashAndShowMainUI(); };
-            splashFallbackTimer.Start();
 
             autoSyncTimer = new System.Windows.Forms.Timer();
             autoSyncTimer.Interval = 180000; // 3 minutes
@@ -727,6 +758,16 @@ namespace LeetifyStatsPC
                 SetupDashWebView();
                 SetupLeetifyWebView();
                 SetupScraperWebView();
+
+                if (!string.IsNullOrWhiteSpace(initPrefsRaw))
+                {
+                    try
+                    {
+                        string jsSafe = jss.Serialize(initPrefsRaw);
+                        await webDash.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync("window.__INITIAL_PREFS_JSON__ = " + jsSafe + ";");
+                    }
+                    catch { }
+                }
 
                 string dashPath = Path.Combine(appDir, "dashboard.html");
                 if (File.Exists(dashPath))
