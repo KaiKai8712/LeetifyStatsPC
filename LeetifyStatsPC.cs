@@ -4281,7 +4281,7 @@ namespace LeetifyStatsPC
                             List<string> toHydrate = new List<string>();
                             foreach (string uid in discoveredUuids)
                             {
-                                if (existingIds.Count + toHydrate.Count >= 25) break;
+                                if (existingIds.Count + toHydrate.Count >= 100) break;
                                 if (!existingIds.Contains(uid)) toHydrate.Add(uid);
                             }
                             if (toHydrate.Count > 0)
