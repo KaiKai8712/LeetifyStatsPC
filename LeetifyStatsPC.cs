@@ -4544,19 +4544,6 @@ namespace LeetifyStatsPC
             Dictionary<string, object> merged = GetCachedProfile(sid) ?? new Dictionary<string, object>();
 
             string pubBody = await HttpGetPublicPacedAsync(PUBLIC_API + "/v3/profile?steam64_id=" + Uri.EscapeDataString(sid));
-            if (string.IsNullOrEmpty(pubBody) && !string.IsNullOrEmpty(capturedBearerToken) && !IsRateLimited(out rem))
-            {
-                string intProfBody = await HttpGetInternalAuthedAsync("https://api.cs-prod.leetify.com/api/profile/id/" + Uri.EscapeDataString(sid));
-                if (!string.IsNullOrEmpty(intProfBody))
-                {
-                    Dictionary<string, object> parsedIntProf = TryParseOfficialProfilePayload(intProfBody);
-                    if (parsedIntProf != null)
-                    {
-                        MergeDictionaries(merged, parsedIntProf);
-                        merged.Remove("_private");
-                    }
-                }
-            }
             if (!string.IsNullOrEmpty(pubBody))
             {
                 try
@@ -4570,7 +4557,20 @@ namespace LeetifyStatsPC
                 }
                 catch { }
             }
-            else if (merged.Count == 0 && !IsRateLimited(out rem))
+            else if (!IsRateLimited(out rem))
+            {
+                string miniBody = await HttpGetLeetifyWebPacedAsync("https://api.cs-prod.leetify.com/api/mini-profiles/" + Uri.EscapeDataString(sid));
+                if (!string.IsNullOrEmpty(miniBody))
+                {
+                    Dictionary<string, object> miniProf = NormalizeMiniProfilePayload(miniBody);
+                    if (miniProf != null)
+                    {
+                        MergeDictionaries(merged, miniProf);
+                        merged.Remove("_private");
+                    }
+                }
+            }
+            if (merged.Count == 0 && !IsRateLimited(out rem))
             {
                 merged["_private"] = true;
             }
@@ -4774,64 +4774,46 @@ namespace LeetifyStatsPC
                 catch { }
             }
 
-            // 2. Authenticated internal web API (api.cs-prod.leetify.com/api/profile/id/<sid>)
-            if (!string.IsNullOrEmpty(capturedBearerToken))
+            // 2. Zero-key Leetify web mini-profiles + /api/games/{uuid} (works with NO API key and NO login!)
+            string miniMatchBody = await HttpGetLeetifyWebPacedAsync("https://api.cs-prod.leetify.com/api/mini-profiles/" + Uri.EscapeDataString(sid));
+            if (!string.IsNullOrEmpty(miniMatchBody))
             {
-                string intBody = await HttpGetInternalAuthedAsync("https://api.cs-prod.leetify.com/api/profile/id/" + Uri.EscapeDataString(sid));
-                if (!string.IsNullOrEmpty(intBody))
+                try
                 {
-                    try
+                    Dictionary<string, object> miniProf = NormalizeMiniProfilePayload(miniMatchBody);
+                    if (miniProf != null)
                     {
-                        Dictionary<string, object> intDict = jss.DeserializeObject(intBody) as Dictionary<string, object>;
-                        if (intDict != null)
+                        MergeIntoProfileCache(sid, miniProf, false);
+                        object[] rmArr = GetArray(miniProf, "recentMatches") ?? GetArray(miniProf, "recent_matches");
+                        if (rmArr != null && rmArr.Length > 0)
                         {
-                            Dictionary<string, object> parsedProf = TryParseOfficialProfilePayload(intBody);
-                            if (parsedProf != null) MergeIntoProfileCache(sid, parsedProf, false);
-
-                            object[] gamesArr = GetArray(intDict, "games") ?? GetArray(intDict, "matches");
-                            List<object> usableGames = FilterUsableMatches(gamesArr);
-                            if (usableGames.Count > 0)
+                            List<object> matchUuids = new List<object>();
+                            for (int i = 0; i < rmArr.Length; i++)
                             {
-                                result.Matches = usableGames;
-                                result.SharedLocalOnly = false;
-                                return result;
+                                Dictionary<string, object> rObj = rmArr[i] as Dictionary<string, object>;
+                                if (rObj == null) continue;
+                                string rMid = GetStr(rObj, "id");
+                                if (IsValidUuid(rMid) && !matchUuids.Contains(rMid))
+                                    matchUuids.Add(rMid);
                             }
-                            if (gamesArr != null && gamesArr.Length > 0 && string.Equals(sid, currentSteam64, StringComparison.OrdinalIgnoreCase))
+                            if (matchUuids.Count > 0)
                             {
-                                List<object> summaryGames = new List<object>();
-                                for (int gi = 0; gi < gamesArr.Length; gi++)
+                                List<object> resolvedMini = await ResolveMatchIdsAsync(matchUuids.ToArray(), 8);
+                                if (resolvedMini.Count > 0)
                                 {
-                                    Dictionary<string, object> gm = gamesArr[gi] as Dictionary<string, object>;
-                                    if (gm == null) continue;
-                                    if (gm.ContainsKey("mapName") || gm.ContainsKey("map_name") || gm.ContainsKey("kills") || gm.ContainsKey("gameId") || gm.ContainsKey("id"))
-                                        summaryGames.Add(gm);
-                                }
-                                if (summaryGames.Count > 0)
-                                {
-                                    result.Matches = summaryGames;
-                                    result.SharedLocalOnly = false;
-                                    return result;
-                                }
-                            }
-
-                            object[] gids = GetArray(intDict, "gameIds");
-                            if (gids != null && gids.Length > 0)
-                            {
-                                List<object> resolvedGids = await ResolveMatchIdsAsync(gids, 8);
-                                if (resolvedGids.Count > 0)
-                                {
-                                    result.Matches = resolvedGids;
+                                    lastPublicApiUnauthorized = false;
+                                    result.Matches = resolvedMini;
                                     result.SharedLocalOnly = false;
                                     return result;
                                 }
                             }
                         }
                     }
-                    catch { }
                 }
+                catch { }
             }
 
-            // 3. Cached profile (UUID-backed entries or full match objects only; skip non-UUID anonymized mini-profile IDs)
+            // 3. Cached profile (UUID-backed entries or full match objects only)
             Dictionary<string, object> prof = GetCachedProfile(sid);
             if (prof != null)
             {
@@ -4884,9 +4866,11 @@ namespace LeetifyStatsPC
             }
 
             string body = await HttpGetPublicPacedAsync(PUBLIC_API + "/v2/matches/" + Uri.EscapeDataString(mid));
-            if (string.IsNullOrEmpty(body) && !string.IsNullOrEmpty(capturedBearerToken))
+            bool fromInternalGame = false;
+            if (string.IsNullOrEmpty(body) && IsValidUuid(mid))
             {
-                body = await HttpGetInternalAuthedAsync("https://api.cs-prod.leetify.com/api/games/" + Uri.EscapeDataString(mid));
+                body = await HttpGetLeetifyWebPacedAsync("https://api.cs-prod.leetify.com/api/games/" + Uri.EscapeDataString(mid));
+                fromInternalGame = !string.IsNullOrEmpty(body);
             }
             if (!string.IsNullOrEmpty(body))
             {
@@ -4895,6 +4879,7 @@ namespace LeetifyStatsPC
                     Dictionary<string, object> obj = jss.DeserializeObject(body) as Dictionary<string, object>;
                     if (obj != null)
                     {
+                        if (fromInternalGame) obj = NormalizeInternalGamePayload(obj);
                         lock (cacheLock)
                         {
                             if (!matchCache.ContainsKey(mid) || IsFullMatchRoster(obj) || !IsFullMatchRoster(matchCache[mid]))
@@ -4906,6 +4891,200 @@ namespace LeetifyStatsPC
                 catch { }
             }
             return null;
+        }
+
+        private async Task<string> HttpGetLeetifyWebPacedAsync(string url)
+        {
+            int rem;
+            if (IsRateLimited(out rem)) return "";
+
+            await apiGate.WaitAsync();
+            try
+            {
+                if (IsRateLimited(out rem)) return "";
+
+                double sinceMs = (DateTime.UtcNow - lastApiCallUtc).TotalMilliseconds;
+                if (sinceMs < API_MIN_GAP_MS)
+                {
+                    await Task.Delay((int)(API_MIN_GAP_MS - sinceMs));
+                }
+                lastApiCallUtc = DateTime.UtcNow;
+
+                using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, url))
+                {
+                    req.Headers.TryAddWithoutValidation("Origin", "https://leetify.com");
+                    req.Headers.TryAddWithoutValidation("Referer", "https://leetify.com/");
+                    if (!string.IsNullOrEmpty(capturedBearerToken))
+                    {
+                        string tok = capturedBearerToken.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+                            ? capturedBearerToken
+                            : ("Bearer " + capturedBearerToken);
+                        req.Headers.TryAddWithoutValidation("Authorization", tok);
+                    }
+                    using (HttpResponseMessage resp = await http.SendAsync(req))
+                    {
+                        if ((int)resp.StatusCode == 429)
+                        {
+                            TriggerRateLimit(60);
+                            return "";
+                        }
+                        if (!resp.IsSuccessStatusCode) return "";
+                        return await resp.Content.ReadAsStringAsync();
+                    }
+                }
+            }
+            catch { return ""; }
+            finally { apiGate.Release(); }
+        }
+
+        private Dictionary<string, object> NormalizeMiniProfilePayload(string body)
+        {
+            try
+            {
+                Dictionary<string, object> d = jss.DeserializeObject(body) as Dictionary<string, object>;
+                if (d == null) return null;
+
+                string av = NormalizeAvatarUrl(GetStr(d, "steamAvatarUrl"));
+                if (!string.IsNullOrEmpty(av))
+                {
+                    d["steamAvatarUrl"] = av;
+                    d["avatar"] = av;
+                }
+
+                Dictionary<string, object> rObj = d.ContainsKey("ratings") ? d["ratings"] as Dictionary<string, object> : null;
+                if (rObj != null)
+                {
+                    Dictionary<string, object> rat = new Dictionary<string, object>();
+                    rat["aim"] = GetDouble(rObj, "aim", 0);
+                    rat["utility"] = GetDouble(rObj, "utility", 0);
+                    rat["positioning"] = GetDouble(rObj, "positioning", 0);
+                    rat["clutch"] = GetDouble(rObj, "clutch", 0);
+                    rat["opening"] = GetDouble(rObj, "opening", 0);
+                    rat["ct_leetify"] = GetDouble(rObj, "ctLeetify", 0);
+                    rat["t_leetify"] = GetDouble(rObj, "tLeetify", 0);
+                    rat["leetify"] = GetDouble(rObj, "leetify", 0);
+                    d["rating"] = rat;
+                }
+
+                object[] rm = GetArray(d, "recentMatches");
+                if (rm != null && rm.Length > 0)
+                {
+                    d["recent_matches"] = rm;
+                    int w = 0, dec = 0;
+                    foreach (object item in rm)
+                    {
+                        Dictionary<string, object> m = item as Dictionary<string, object>;
+                        if (m == null) continue;
+                        string res = GetStr(m, "result").ToLowerInvariant();
+                        if (res == "win" || res == "w") { w++; dec++; }
+                        else if (res == "loss" || res == "lose" || res == "l") { dec++; }
+                    }
+                    if (dec > 0 && !d.ContainsKey("winrate"))
+                        d["winrate"] = Math.Round((double)w / dec, 3);
+                }
+
+                return d;
+            }
+            catch { return null; }
+        }
+
+        private Dictionary<string, object> NormalizeInternalGamePayload(Dictionary<string, object> obj)
+        {
+            if (obj == null) return null;
+            try
+            {
+                string id = GetStr(obj, "id");
+                if (!string.IsNullOrEmpty(id)) obj["id"] = id;
+                string mapName = GetStr(obj, "mapName");
+                if (!string.IsNullOrEmpty(mapName) && !obj.ContainsKey("map_name")) obj["map_name"] = mapName;
+                string fin = GetStr(obj, "finishedAt");
+                if (!string.IsNullOrEmpty(fin) && !obj.ContainsKey("finished_at")) obj["finished_at"] = fin;
+                string ds = GetStr(obj, "dataSource");
+                if (!string.IsNullOrEmpty(ds) && !obj.ContainsKey("data_source")) obj["data_source"] = ds;
+
+                object[] ps = GetArray(obj, "playerStats");
+                int t2Score = -1, t3Score = -1;
+                if (ps != null && ps.Length > 0)
+                {
+                    List<object> normStats = new List<object>();
+                    foreach (object item in ps)
+                    {
+                        Dictionary<string, object> p = item as Dictionary<string, object>;
+                        if (p == null) continue;
+                        int initTeam = GetInt(p, "initialTeamNumber", 2);
+                        int kills = GetInt(p, "totalKills", 0);
+                        double hsp = GetDouble(p, "hsp", 0);
+                        int hsKills = (int)Math.Round(kills * (hsp > 1.0 ? hsp / 100.0 : hsp));
+                        if (t2Score < 0 && initTeam == 2)
+                        {
+                            int w = GetInt(p, "ctRoundsWon", 0) + GetInt(p, "tRoundsWon", 0);
+                            int l = GetInt(p, "ctRoundsLost", 0) + GetInt(p, "tRoundsLost", 0);
+                            if (w + l > 0) { t2Score = w; t3Score = l; }
+                        }
+                        Dictionary<string, object> np = new Dictionary<string, object>
+                        {
+                            { "steam64_id", GetStr(p, "steam64Id") },
+                            { "name", GetStr(p, "name") },
+                            { "initial_team_number", initTeam },
+                            { "total_kills", kills },
+                            { "total_deaths", GetInt(p, "totalDeaths", 0) },
+                            { "total_assists", GetInt(p, "totalAssists", 0) },
+                            { "total_hs_kills", hsKills },
+                            { "dpr", GetDouble(p, "dpr", 0) },
+                            { "leetify_rating", GetDouble(p, "leetifyRating", 0) },
+                            { "t_leetify_rating", GetDouble(p, "tLeetifyRating", 0) },
+                            { "ct_leetify_rating", GetDouble(p, "ctLeetifyRating", 0) },
+                            { "aim_rating", GetDouble(p, "aimRating", 0) },
+                            { "preaim", GetDouble(p, "preaim", 0) },
+                            { "reaction_time", GetDouble(p, "reactionTime", 0) },
+                            { "accuracy", GetDouble(p, "accuracy", 0) },
+                            { "accuracy_enemy_spotted", GetDouble(p, "accuracyEnemySpotted", 0) },
+                            { "accuracy_head", GetDouble(p, "accuracyHead", 0) },
+                            { "spray_accuracy", GetDouble(p, "sprayAccuracy", 0) },
+                            { "counter_strafing_shots_good_ratio", GetDouble(p, "counterStrafingShotsGoodRatio", 0) },
+                            { "flashbang_thrown", GetInt(p, "flashbangThrown", 0) },
+                            { "flashbang_hit_foe", GetInt(p, "flashbangHitFoe", 0) },
+                            { "flashbang_hit_foe_avg_duration", GetDouble(p, "flashbangHitFoeAvgDuration", 0) },
+                            { "flashbang_leading_to_kill", GetInt(p, "flashbangLeadingToKill", 0) },
+                            { "flash_assist", GetInt(p, "flashAssist", 0) },
+                            { "he_foes_damage_avg", GetDouble(p, "heFoesDamageAvg", 0) },
+                            { "utility_on_death_avg", GetDouble(p, "utilityOnDeathAvg", 0) },
+                            { "molotov_thrown", GetInt(p, "molotovThrown", 0) },
+                            { "smoke_thrown", GetInt(p, "smokeThrown", 0) },
+                            { "he_thrown", GetInt(p, "heThrown", 0) },
+                            { "trade_kills_succeed", GetInt(p, "tradeKillsSucceeded", 0) },
+                            { "trade_kill_attempts", GetInt(p, "tradeKillAttempts", 0) },
+                            { "trade_kill_opportunities", GetInt(p, "tradeKillOpportunities", 0) },
+                            { "rounds_survived_percentage", GetDouble(p, "roundsSurvivedPercentage", 0) },
+                            { "multi2k", GetInt(p, "multi2k", 0) },
+                            { "multi3k", GetInt(p, "multi3k", 0) },
+                            { "multi4k", GetInt(p, "multi4k", 0) },
+                            { "multi5k", GetInt(p, "multi5k", 0) }
+                        };
+                        normStats.Add(np);
+                    }
+                    obj["stats"] = normStats.ToArray();
+                }
+
+                if (t2Score < 0)
+                {
+                    object[] tsRaw = GetArray(obj, "teamScores");
+                    if (tsRaw != null && tsRaw.Length >= 2)
+                    {
+                        try { t2Score = Convert.ToInt32(tsRaw[0]); t3Score = Convert.ToInt32(tsRaw[1]); } catch { }
+                    }
+                }
+                if (t2Score >= 0 && t3Score >= 0)
+                {
+                    obj["team_scores"] = new object[]
+                    {
+                        new Dictionary<string, object> { { "team_number", 2 }, { "score", t2Score } },
+                        new Dictionary<string, object> { { "team_number", 3 }, { "score", t3Score } }
+                    };
+                }
+            }
+            catch { }
+            return obj;
         }
 
         private async Task<string> HttpGetPublicPacedAsync(string url)
