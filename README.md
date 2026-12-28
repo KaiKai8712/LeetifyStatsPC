@@ -106,8 +106,9 @@ LeetifyStatsPC 是一個給 **CS2（Counter-Strike 2）玩家** 使用的 Window
 
 - **本機檔案清單：** `session.json`、`prefs.json`、`cache_*.json`（對局與個人檔案快取）與 `WebView2Data/`（內嵌瀏覽器資料）。這些檔案只存在你的電腦，不會上傳到任何外部伺服器。
 - **`session.json` 儲存方式提醒：** `session.json` 目前以 **明文 JSON** 格式儲存在本機，內容包含你的 `steam64` ID、介面設定，以及你自行填入的 `apiKey`（Leetify API Key，若有填寫）。**請勿將整個程式資料夾或 `session.json` 打包分享給別人。**
-- **帳號登入方式：** 登入是透過內嵌的 **Microsoft Edge WebView2** 直接開啟 Leetify 官方網站進行，**本程式不經手、不讀取也不儲存你的 Steam 密碼**。
-- **軟體更新與校驗：** 更新檔直接從 GitHub Releases API 取得，程式會比對 Release 回傳的 SHA-256 `digest` 與本機 `dashboard.html`、`LeetifyStatsPC.exe` 雜湊值，以判斷是否有新版或熱修更新。
+- **不內建任何 API Key：** 本程式不包含任何硬編碼的 Leetify API Key。無 Key 狀態下仍可透過公開網頁端點讀取基本資料與近期對局；若有需要更多歷史場次，可選擇自行填入自己的免費 API Key，該 Key 只會儲存在本機 `session.json`。
+- **帳號登入與 Bearer Token 暫存：** 登入是透過內嵌的 **Microsoft Edge WebView2** 直接開啟 Leetify 官方網站進行，**本程式不經手、不讀取也不儲存你的 Steam 密碼**。登入後，程式會在本機記憶體中暫存 Leetify 網站發出的 `Authorization: Bearer` token，僅用來呼叫 `api.cs-prod.leetify.com` 同步你自己的資料；此 token **不會寫入任何檔案、不會傳送到 Leetify 以外的任何伺服器**，關閉程式或切換帳號即清除。
+- **軟體更新與校驗：** 更新檔直接從 GitHub Releases API 取得；下載後會先解壓至暫存目錄，驗證 `LeetifyStatsPC.exe` 與 `dashboard.html` 的 SHA-256 與 Release `digest` 完全相符才會覆蓋，否則立即中止更新並清除暫存檔。
 
 ---
 
