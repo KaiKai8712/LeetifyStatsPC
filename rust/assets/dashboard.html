@@ -4130,7 +4130,7 @@
     const avEl = document.getElementById("gsMyAvatar");
     const myName = state.userName || (state.lang === "en" ? "My Account" : "我的帳號");
     const myProf = state.steam64 ? state.profiles[state.steam64] : null;
-    const avUrl = myProf ? getStr(myProf, ["avatar", "avatar_url", "avatarUrl"], "") : "";
+    const avUrl = resolvePlayerAvatarUrl(myProf);
     if (nmEl) nmEl.textContent = myName;
     if (avEl) avEl.innerHTML = renderPlayerAvatarInner(avUrl, myName, state.steam64 || "me", 10);
   }
@@ -4284,7 +4284,7 @@
     state.inspector.name = dName;
     const safeN = escapeHtml(dName).replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/"/g, "&quot;");
     const prof = state.profiles[sid] || null;
-    const avUrl = prof ? getStr(prof, ["avatar", "avatar_url", "avatarUrl"], "") : "";
+    const avUrl = resolvePlayerAvatarUrl(prof);
     const isF = isSavedFriend(sid);
     const ban = extractPlayerBans(prof);
     const pNote = (state.playerNotes && state.playerNotes[sid]) || null;
@@ -4571,7 +4571,7 @@
         const safeN = escapeHtml(dName).replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/"/g, "&quot;");
         const prof = state.profiles[sid] || null;
         const blend = getBlendedExternalData(prof, sid);
-        const avUrl = prof ? getStr(prof, ["avatar", "avatar_url", "avatarUrl"], "") : "";
+        const avUrl = resolvePlayerAvatarUrl(prof);
         const pr = prof ? extractProfileRatings(prof) : { aim: 0, util: 0, pos: 0 };
         const prem = blend.blendedPremier;
         const fc = blend.blendedFaceit;
@@ -4891,12 +4891,30 @@
     const p = palettes[Math.abs(h) % palettes.length];
     return `linear-gradient(135deg, ${p[0]} 0%, ${p[1]} 100%)`;
   }
+  function resolvePlayerAvatarUrl(prof) {
+    if (!prof || typeof prof !== "object") return "";
+    let u = getStr(prof, ["steamAvatarUrl", "avatar", "avatar_url", "avatarUrl", "steam_avatar_url", "avatarFull"], "");
+    if (!u && prof.extSources && typeof prof.extSources === "object") {
+      const ex = prof.extSources;
+      u = getStr(ex.csstat, ["avatar"], "") || getStr(ex.cstracker, ["avatar"], "") || getStr(ex.scope, ["avatar"], "");
+    }
+    if (!u) return "";
+    u = String(u).trim();
+    if (u.startsWith("//")) u = "https:" + u;
+    else if (u.startsWith("http://")) u = "https://" + u.slice(7);
+    u = u.replace("steamcdn-a.akamaihd.net/steamcommunity/public/images/avatars/", "avatars.fastly.steamstatic.com/");
+    return u;
+  }
   function renderPlayerAvatarInner(avatarUrl, name, sid, fontSizePx) {
     const mono = escapeHtml(getPlayerMonogram(name));
     const grad = getAvatarGradient(sid || name);
     const fs = fontSizePx || 14;
-    if (avatarUrl) {
-      return `<img class="pc-avatar-img" src="${escapeHtml(avatarUrl)}" alt="" onerror="this.outerHTML='<span class=&quot;pc-avatar-mono&quot; style=&quot;background:${grad};font-size:${fs}px;&quot;>${mono}</span>'" />`;
+    let url = avatarUrl ? String(avatarUrl).trim() : "";
+    if (url.startsWith("//")) url = "https:" + url;
+    else if (url.startsWith("http://")) url = "https://" + url.slice(7);
+    url = url.replace("steamcdn-a.akamaihd.net/steamcommunity/public/images/avatars/", "avatars.fastly.steamstatic.com/");
+    if (url) {
+      return `<img class="pc-avatar-img" src="${escapeHtml(url)}" alt="" referrerpolicy="no-referrer" onerror="this.outerHTML='<span class=&quot;pc-avatar-mono&quot; style=&quot;background:${grad};font-size:${fs}px;&quot;>${mono}</span>'" />`;
     }
     return `<span class="pc-avatar-mono" style="background:${grad};font-size:${fs}px;">${mono}</span>`;
   }
@@ -6158,7 +6176,7 @@
     }).join("");
 
     const firstDate = getStr(prof, ["first_match_date"], "").slice(0, 10);
-    const avatarUrl = getStr(prof, ["steamAvatarUrl"], "");
+    const avatarUrl = resolvePlayerAvatarUrl(prof);
     const catObj = prof.leetifyRatingCategories && typeof prof.leetifyRatingCategories === "object" ? prof.leetifyRatingCategories : null;
 
     /* Gauge ring metrics (Aim primary, fallback to estimated skill score) */
@@ -7542,7 +7560,7 @@
       const enc = (!isMe && ps.sid && state.encounters) ? state.encounters[ps.sid] : null;
       const pNote = (ps.sid && state.playerNotes) ? state.playerNotes[ps.sid] : null;
       const prof = state.profiles[ps.sid] || null;
-      const avatarUrl = prof && !prof._private ? getStr(prof, ["steamAvatarUrl"], "") : "";
+      const avatarUrl = resolvePlayerAvatarUrl(prof);
       const recent5 = prof && !prof._private
         ? (Array.isArray(prof.recent_matches) ? prof.recent_matches : (Array.isArray(prof.recentMatches) ? prof.recentMatches : [])).slice(0, 5)
         : [];
