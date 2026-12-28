@@ -146,6 +146,8 @@ namespace LeetifyStatsPC
         private string currentApiKey = DEFAULT_API_KEY;
         private string currentLang = "zh";
         private string capturedBearerToken = "";
+        private bool lastPublicApiUnauthorized = false;
+        private bool retriedSyncAfterToken = false;
 
         private List<object> currentMatches = new List<object>();
         private List<object> friendMatches = new List<object>();
@@ -1159,8 +1161,14 @@ namespace LeetifyStatsPC
                             if (string.Equals(hdr.Key, "Authorization", StringComparison.OrdinalIgnoreCase) &&
                                 !string.IsNullOrEmpty(hdr.Value) && hdr.Value.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
                             {
+                                bool wasEmpty = string.IsNullOrEmpty(capturedBearerToken);
                                 capturedBearerToken = hdr.Value.Trim();
                                 TryExtractSteamFromJwt(capturedBearerToken);
+                                if (wasEmpty && !string.IsNullOrEmpty(currentSteam64) && currentMatches.Count == 0 && !isSyncing && !retriedSyncAfterToken)
+                                {
+                                    retriedSyncAfterToken = true;
+                                    this.BeginInvoke(new Action(async delegate { await SyncUserAsync(true); }));
+                                }
                             }
                         }
                     }
@@ -1852,7 +1860,22 @@ namespace LeetifyStatsPC
         if (!out.sid && m) out.sid = m[0];
       }
     } catch(e){}
-    if (!out.sid) {
+    if (out.token || (location.hostname && location.hostname.indexOf('leetify.com') >= 0 && location.pathname.indexOf('/app') === 0)) {
+      try {
+        var hdrs = {};
+        if (out.token) hdrs['Authorization'] = 'Bearer ' + out.token;
+        var mr = await fetch('https://api.cs-prod.leetify.com/api/myself', { credentials: 'include', headers: hdrs });
+        if (mr && mr.ok) {
+          var mj = await mr.json();
+          if (mj) {
+            var msid = String(mj.steam64Id || mj.steam64_id || (mj.steam && mj.steam.id) || '');
+            if (/^7656119\d{10}$/.test(msid)) out.sid = msid;
+            out.name = String(mj.nickname || mj.name || mj.steamNickname || out.name || '');
+          }
+        }
+      } catch(e){}
+    }
+    if (!out.sid && out.token) {
       var a = document.querySelector('a[href*=""/app/profile/7656119""]');
       if (a) { var ma = a.href.match(/7656119\d{10}/); if (ma) out.sid = ma[0]; }
     }
@@ -1892,6 +1915,11 @@ namespace LeetifyStatsPC
 
             if (changed)
             {
+                retriedSyncAfterToken = false;
+                if (string.IsNullOrEmpty(capturedBearerToken))
+                {
+                    await Task.Delay(600);
+                }
                 SetSplitMode(1);
                 await SyncUserAsync(true);
             }
@@ -3447,7 +3475,9 @@ namespace LeetifyStatsPC
                     int rem;
                     string errTxt = IsRateLimited(out rem)
                         ? ("Leetify API 請求頻率受限（429），請等待約 " + rem + " 秒後再點手動重整。")
-                        : "目前查無公開對局紀錄，請確認帳號有近期對局或在下方登入 Leetify。";
+                        : ((lastPublicApiUnauthorized && string.IsNullOrEmpty(currentApiKey))
+                            ? "Leetify Public API 需要授權（401）：請貼上免費 Leetify API Key，或點左上角重新登入 Leetify。"
+                            : "目前查無公開對局紀錄，請確認帳號有近期對局或在下方登入 Leetify。");
                     PostToDash(new Dictionary<string, object> { { "type", "error" }, { "text", errTxt } });
                     SetStatus(errTxt);
                     return;
@@ -4400,6 +4430,19 @@ namespace LeetifyStatsPC
             Dictionary<string, object> merged = GetCachedProfile(sid) ?? new Dictionary<string, object>();
 
             string pubBody = await HttpGetPublicPacedAsync(PUBLIC_API + "/v3/profile?steam64_id=" + Uri.EscapeDataString(sid));
+            if (string.IsNullOrEmpty(pubBody) && !string.IsNullOrEmpty(capturedBearerToken) && !IsRateLimited(out rem))
+            {
+                string intProfBody = await HttpGetInternalAuthedAsync("https://api.cs-prod.leetify.com/api/profile/id/" + Uri.EscapeDataString(sid));
+                if (!string.IsNullOrEmpty(intProfBody))
+                {
+                    Dictionary<string, object> parsedIntProf = TryParseOfficialProfilePayload(intProfBody);
+                    if (parsedIntProf != null)
+                    {
+                        MergeDictionaries(merged, parsedIntProf);
+                        merged.Remove("_private");
+                    }
+                }
+            }
             if (!string.IsNullOrEmpty(pubBody))
             {
                 try
@@ -4634,6 +4677,23 @@ namespace LeetifyStatsPC
                                 result.SharedLocalOnly = false;
                                 return result;
                             }
+                            if (gamesArr != null && gamesArr.Length > 0 && string.Equals(sid, currentSteam64, StringComparison.OrdinalIgnoreCase))
+                            {
+                                List<object> summaryGames = new List<object>();
+                                for (int gi = 0; gi < gamesArr.Length; gi++)
+                                {
+                                    Dictionary<string, object> gm = gamesArr[gi] as Dictionary<string, object>;
+                                    if (gm == null) continue;
+                                    if (gm.ContainsKey("mapName") || gm.ContainsKey("map_name") || gm.ContainsKey("kills") || gm.ContainsKey("gameId") || gm.ContainsKey("id"))
+                                        summaryGames.Add(gm);
+                                }
+                                if (summaryGames.Count > 0)
+                                {
+                                    result.Matches = summaryGames;
+                                    result.SharedLocalOnly = false;
+                                    return result;
+                                }
+                            }
 
                             object[] gids = GetArray(intDict, "gameIds");
                             if (gids != null && gids.Length > 0)
@@ -4705,6 +4765,10 @@ namespace LeetifyStatsPC
             }
 
             string body = await HttpGetPublicPacedAsync(PUBLIC_API + "/v2/matches/" + Uri.EscapeDataString(mid));
+            if (string.IsNullOrEmpty(body) && !string.IsNullOrEmpty(capturedBearerToken))
+            {
+                body = await HttpGetInternalAuthedAsync("https://api.cs-prod.leetify.com/api/games/" + Uri.EscapeDataString(mid));
+            }
             if (!string.IsNullOrEmpty(body))
             {
                 try
@@ -4764,7 +4828,13 @@ namespace LeetifyStatsPC
                             TriggerRateLimit(retrySec);
                             return "";
                         }
+                        if ((int)resp.StatusCode == 401)
+                        {
+                            lastPublicApiUnauthorized = true;
+                            return "";
+                        }
                         if (!resp.IsSuccessStatusCode) return "";
+                        lastPublicApiUnauthorized = false;
                         return await resp.Content.ReadAsStringAsync();
                     }
                 }
@@ -4821,7 +4891,13 @@ namespace LeetifyStatsPC
                             TriggerRateLimit(retrySec);
                             return "";
                         }
+                        if ((int)resp.StatusCode == 401)
+                        {
+                            lastPublicApiUnauthorized = true;
+                            return "";
+                        }
                         if (!resp.IsSuccessStatusCode) return "";
+                        lastPublicApiUnauthorized = false;
                         return await resp.Content.ReadAsStringAsync();
                     }
                 }
