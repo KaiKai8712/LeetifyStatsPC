@@ -5481,8 +5481,8 @@ namespace LeetifyStatsPC
                 string js = @"(function(){
   try {
     var title = (document.title || '').toString();
-    if (/Just a moment|Attention Required|Cloudflare|Verify you are human/i.test(title)) return '{}';
-    if (document.querySelector('#challenge-running, .cf-turnstile, iframe[src*=""challenges.cloudflare""]')) return '{}';
+    if (/Just a moment|Attention Required|Cloudflare|Verify you are human/i.test(title)) return JSON.stringify({_challenge:true});
+    if (document.querySelector('#challenge-running, .cf-turnstile, iframe[src*=""challenges.cloudflare""]')) return JSON.stringify({_challenge:true});
     var out = {};
     var h1 = document.querySelector('h1');
     var name = '';
@@ -5500,8 +5500,12 @@ namespace LeetifyStatsPC
     var txt = (document.body ? (document.body.innerText || '') : '').replace(/\s+/g, ' ');
     var pm = txt.match(/(?:Premier|CS\s*Rating)[^0-9]{0,20}(\d{1,2}[,\s]\d{3}|\d{4,5})/i);
     if (pm) { var pv = parseInt(pm[1].replace(/[,\s]/g, ''), 10); if (pv >= 1000 && pv <= 45000) out.premier = pv; }
+    var ppm = txt.match(/(?:Peak|Highest|Max)[^0-9]{0,18}(?:Premier|CS\s*Rating)?[^0-9]{0,12}(\d{1,2}[,\s]\d{3}|\d{4,5})/i);
+    if (ppm) { var ppv = parseInt(ppm[1].replace(/[,\s]/g, ''), 10); if (ppv >= 1000 && ppv <= 45000) out.peakPremier = ppv; }
     var fl = txt.match(/(?:FACEIT\s*(?:LVL|Level)?|LVL)[^0-9]{0,10}(10|[1-9])\b/i);
     if (fl) { var fv = parseInt(fl[1], 10); if (fv >= 1 && fv <= 10) out.faceitLevel = fv; }
+    var pfm = txt.match(/(?:Peak|Highest|Max)[^0-9]{0,16}FACEIT[^0-9]{0,10}(10|[1-9])\b/i);
+    if (pfm) { var pfv = parseInt(pfm[1], 10); if (pfv >= 1 && pfv <= 10) out.peakFaceit = pfv; }
     var fe = txt.match(/\bELO[^0-9]{0,12}(\d{3,4})\b/i);
     if (fe) { var ev = parseInt(fe[1], 10); if (ev >= 300 && ev <= 5500) out.faceitElo = ev; }
     var kd = txt.match(/K\s*\/\s*D[^0-9]{0,12}(\d\.\d{1,2})/i);
@@ -5510,6 +5514,14 @@ namespace LeetifyStatsPC
     if (wr) { var wv = parseFloat(wr[1]); if (wv >= 1 && wv <= 100) out.winRate = wv; }
     var hs = txt.match(/(?:HS|Headshot)[^0-9]{0,14}(\d{1,3}(?:\.\d)?)\s*%/i);
     if (hs) { var hv = parseFloat(hs[1]); if (hv >= 1 && hv <= 100) out.hsPct = hv; }
+    var adr = txt.match(/(?:\bADR\b|Damage\s*\/\s*Round|\bDPR\b)[^0-9]{0,12}(\d{2,3}(?:\.\d)?)/i);
+    if (adr) { var av = parseFloat(adr[1]); if (av >= 30 && av <= 165) out.adr = Math.round(av); }
+    var hr = txt.match(/(?:HLTV(?:\s*Rating)?|Rating\s*2(?:\.0|\.1)?)[^0-9]{0,12}(\d\.\d{2})/i);
+    if (hr) { var hrv = parseFloat(hr[1]); if (hrv >= 0.40 && hrv <= 2.50) out.hltvRating = hrv; }
+    var lr = txt.match(/Leetify(?:\s*Rating)?[^0-9+\-]{0,12}([+\-]?\d{1,2}(?:\.\d{1,2})?)/i);
+    if (lr) { var lrv = parseFloat(lr[1]); if (lrv >= -15 && lrv <= 15) out.leetifyRating = lrv; }
+    var mm = txt.match(/(?:Total\s*)?(?:Matches|Games)[^0-9]{0,12}(\d{1,2}[,\s]\d{3}|\d{1,5})/i);
+    if (mm) { var mv = parseInt(mm[1].replace(/[,\s]/g, ''), 10); if (mv >= 1 && mv <= 25000) out.matches = mv; }
     var hasNoBan = /\b(?:0|no)\s+(?:vac|game|faceit)?\s*bans?\b/i.test(txt);
     var hasBan = !hasNoBan && /\b(?:VAC\s*BANNED|VAC\s*BAN|GAME\s*BAN|FACEIT\s*BAN(?:NED)?)\b/i.test(txt);
     if (hasBan) out.banned = true;
@@ -5519,13 +5531,37 @@ namespace LeetifyStatsPC
 
                 string raw = await webLeetify.CoreWebView2.ExecuteScriptAsync(js);
                 string unescaped = UnescapeWebViewString(raw);
-                if (string.IsNullOrEmpty(unescaped) || unescaped == "{}") return;
-                Dictionary<string, object> ext = jss.DeserializeObject(unescaped) as Dictionary<string, object>;
+                Dictionary<string, object> ext = string.IsNullOrEmpty(unescaped) ? null : (jss.DeserializeObject(unescaped) as Dictionary<string, object>);
+                if (ext != null && GetBool(ext, "_challenge", false)) return;
+
+                string[] numKeys = new string[] { "premier", "peakPremier", "faceitLevel", "faceitElo", "kd", "winRate", "hsPct", "adr", "hltvRating", "leetifyRating", "matches" };
+                int numCnt = 0;
+                if (ext != null)
+                {
+                    foreach (string nk in numKeys) if (ext.ContainsKey(nk)) numCnt++;
+                }
+
+                // Single extra passive read if the SPA was still hydrating (only when NOT gated by a challenge)
+                if (numCnt < 2)
+                {
+                    await Task.Delay(1800);
+                    if (webLeetify == null || webLeetify.CoreWebView2 == null) return;
+                    curUrl = webLeetify.CoreWebView2.Source ?? "";
+                    if (curUrl.IndexOf(domain, StringComparison.OrdinalIgnoreCase) < 0) return;
+                    raw = await webLeetify.CoreWebView2.ExecuteScriptAsync(js);
+                    unescaped = UnescapeWebViewString(raw);
+                    Dictionary<string, object> ext2 = string.IsNullOrEmpty(unescaped) ? null : (jss.DeserializeObject(unescaped) as Dictionary<string, object>);
+                    if (ext2 != null && GetBool(ext2, "_challenge", false)) return;
+                    if (ext2 != null && ext2.Count >= (ext == null ? 0 : ext.Count)) ext = ext2;
+                }
+
                 if (ext == null || ext.Count == 0) return;
 
                 bool hasUseful = ext.ContainsKey("name") || ext.ContainsKey("avatar") || ext.ContainsKey("premier") ||
-                                 ext.ContainsKey("faceitLevel") || ext.ContainsKey("faceitElo") || ext.ContainsKey("kd") ||
-                                 ext.ContainsKey("winRate") || ext.ContainsKey("hsPct") || ext.ContainsKey("banned");
+                                 ext.ContainsKey("peakPremier") || ext.ContainsKey("faceitLevel") || ext.ContainsKey("peakFaceit") ||
+                                 ext.ContainsKey("faceitElo") || ext.ContainsKey("kd") || ext.ContainsKey("winRate") ||
+                                 ext.ContainsKey("hsPct") || ext.ContainsKey("adr") || ext.ContainsKey("hltvRating") ||
+                                 ext.ContainsKey("leetifyRating") || ext.ContainsKey("matches") || ext.ContainsKey("banned");
                 if (!hasUseful) return;
 
                 ext["source"] = sourceLabel;
