@@ -31,7 +31,7 @@ namespace LeetifyStatsPC
         private const int DWMWA_CAPTION_COLOR = 35;
         private const int DWMWA_TEXT_COLOR = 36;
 
-        private const string APP_VERSION = "V4";
+        private const string APP_VERSION = "V5";
         private const string GITHUB_REPO_URL = "https://github.com/KaiKai8712/LeetifyStatsPC";
         private const string PUBLIC_API = "https://api-public.cs-prod.leetify.com";
         private static readonly HashSet<string> LegacyDefaultKeySha256 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -138,6 +138,12 @@ namespace LeetifyStatsPC
         private DateTime lastGsiPushUtc = DateTime.MinValue;
         private string lastGsiSig = "";
         private bool gsiPostMatchSyncScheduled = false;
+        private int gsiCurRoundNum = -1;
+        private int gsiRoundStartDeaths = 0;
+        private int gsiRoundStartAssists = 0;
+        private string gsiLastRoundPhase = "";
+        private string gsiLastMapName = "";
+        private Dictionary<string, object> gsiLastCompletedRound = null;
         private int currentSplitMode = 1;
         private bool splashFinished = false;
         private bool dashReady = false;
@@ -364,7 +370,6 @@ namespace LeetifyStatsPC
             try
             {
                 this.Show();
-                this.ShowInTaskbar = true;
                 if (this.WindowState == FormWindowState.Minimized)
                     this.WindowState = FormWindowState.Normal;
                 this.Activate();
@@ -395,7 +400,6 @@ namespace LeetifyStatsPC
             if (this.WindowState == FormWindowState.Minimized && minimizeToTray && trayIcon != null)
             {
                 this.Hide();
-                this.ShowInTaskbar = false;
                 if (!trayHintShown)
                 {
                     trayHintShown = true;
@@ -559,7 +563,6 @@ namespace LeetifyStatsPC
             leftFlow.AutoSize = true;
             leftFlow.WrapContents = false;
             leftFlow.FlowDirection = FlowDirection.LeftToRight;
-            leftFlow.Controls.Add(picAvatar);
             leftFlow.Controls.Add(btnLogin);
             leftFlow.Controls.Add(btnManualSync);
             leftFlow.Controls.Add(btnScrapeAU);
@@ -1001,7 +1004,6 @@ namespace LeetifyStatsPC
                 {
                     e.Cancel = true;
                     this.Hide();
-                    this.ShowInTaskbar = false;
                     SaveSession();
                     SaveDiskCaches();
                     if (!trayHintShown)
@@ -1946,13 +1948,7 @@ namespace LeetifyStatsPC
                 btnLogin.Text = label;
                 btnLogin.BackColor = Color.FromArgb(32, 46, 40);
                 btnLogin.ForeColor = Color.FromArgb(120, 240, 180);
-                Dictionary<string, object> myProf = GetCachedProfile(currentSteam64);
-                string avUrl = myProf != null ? NormalizeAvatarUrl(GetStr(myProf, "steamAvatarUrl")) : "";
-                if (string.IsNullOrEmpty(avUrl) && myProf != null) avUrl = NormalizeAvatarUrl(GetStr(myProf, "avatar"));
-                if (!string.IsNullOrEmpty(avUrl) && avUrl != avatarLoadedUrl)
-                {
-                    Task ignoredAv = LoadUserAvatarAsync(avUrl);
-                }
+                if (picAvatar != null) picAvatar.Visible = false;
             }
             else
             {
@@ -2867,6 +2863,12 @@ namespace LeetifyStatsPC
 
                 if (map == null)
                 {
+                    gsiCurRoundNum = -1;
+                    gsiRoundStartDeaths = 0;
+                    gsiRoundStartAssists = 0;
+                    gsiLastRoundPhase = "";
+                    gsiLastMapName = "";
+                    gsiLastCompletedRound = null;
                     if (!string.IsNullOrEmpty(lastGsiSig))
                     {
                         lastGsiSig = "";
@@ -2877,6 +2879,7 @@ namespace LeetifyStatsPC
                 }
 
                 string mapName = GetStr(map, "name");
+                string mapMode = GetStr(map, "mode");
                 string mapPhase = GetStr(map, "phase").ToLowerInvariant();
                 int roundNum = GetInt(map, "round", 0);
                 Dictionary<string, object> ctObj = map.ContainsKey("team_ct") ? map["team_ct"] as Dictionary<string, object> : null;
@@ -2884,6 +2887,7 @@ namespace LeetifyStatsPC
                 int ctScore = GetInt(ctObj, "score", 0);
                 int tScore = GetInt(tObj, "score", 0);
                 string roundPhase = GetStr(round, "phase").ToLowerInvariant();
+                string roundWinTeam = GetStr(round, "win_team").ToUpperInvariant();
 
                 string pName = GetStr(player, "name");
                 string pTeam = GetStr(player, "team").ToUpperInvariant();
@@ -2895,6 +2899,53 @@ namespace LeetifyStatsPC
                 int mvps = GetInt(pStats, "mvps", 0);
                 int hp = GetInt(pState, "health", 0);
                 int equip = GetInt(pState, "equip_value", 0);
+                int roundKills = GetInt(pState, "round_kills", 0);
+                int roundKillHs = GetInt(pState, "round_killhs", 0);
+                int roundTotalDmg = GetInt(pState, "round_totaldmg", -1);
+
+                // Reset round tracking on map change or warmup; retain gsiLastCompletedRound across active rounds
+                if (!string.Equals(mapName, gsiLastMapName, StringComparison.OrdinalIgnoreCase) || mapPhase == "warmup")
+                {
+                    gsiCurRoundNum = -1;
+                    gsiRoundStartDeaths = deaths;
+                    gsiRoundStartAssists = assists;
+                    gsiLastRoundPhase = "";
+                    gsiLastCompletedRound = null;
+                }
+                else
+                {
+                    if ((roundPhase == "freezetime" || roundNum != gsiCurRoundNum) && roundPhase != "over")
+                    {
+                        gsiRoundStartDeaths = deaths;
+                        gsiRoundStartAssists = assists;
+                        gsiCurRoundNum = roundNum;
+                    }
+                    else if (roundPhase == "over" && gsiLastRoundPhase != "over")
+                    {
+                        int completedRoundNum = Math.Max(1, roundNum > 0 ? roundNum : (ctScore + tScore));
+                        string roundRes = (!string.IsNullOrEmpty(roundWinTeam) && !string.IsNullOrEmpty(pTeam))
+                            ? (roundWinTeam == pTeam ? "WIN" : "LOSS")
+                            : "N/A";
+                        int rDeaths = Math.Max(0, deaths - gsiRoundStartDeaths);
+                        int rAssists = Math.Max(0, assists - gsiRoundStartAssists);
+                        gsiLastCompletedRound = new Dictionary<string, object>
+                        {
+                            { "round", completedRoundNum },
+                            { "result", roundRes },
+                            { "winTeam", roundWinTeam },
+                            { "ctScore", ctScore },
+                            { "tScore", tScore },
+                            { "kills", roundKills },
+                            { "deaths", rDeaths },
+                            { "assists", rAssists },
+                            { "damage", roundTotalDmg >= 0 ? (object)roundTotalDmg : null },
+                            { "headshots", roundKillHs },
+                            { "utilityDamage", null }
+                        };
+                    }
+                }
+                gsiLastRoundPhase = roundPhase;
+                gsiLastMapName = mapName;
 
                 // Schedule automatic post-match Leetify sync when CS2 match finishes
                 if (mapPhase == "gameover" && lastGsiMapPhase != "gameover" && !gsiPostMatchSyncScheduled)
@@ -2924,7 +2975,7 @@ namespace LeetifyStatsPC
                 }
                 lastGsiMapPhase = mapPhase;
 
-                string sig = mapName + "|" + mapPhase + "|" + roundNum.ToString() + "|" + ctScore.ToString() + ":" + tScore.ToString() + "|" + kills.ToString() + "/" + deaths.ToString() + "/" + assists.ToString() + "|" + hp.ToString();
+                string sig = mapName + "|" + mapPhase + "|" + roundPhase + "|" + roundWinTeam + "|" + roundNum.ToString() + "|" + ctScore.ToString() + ":" + tScore.ToString() + "|" + kills.ToString() + "/" + deaths.ToString() + "/" + assists.ToString() + "|" + hp.ToString();
                 if (sig == lastGsiSig && (DateTime.UtcNow - lastGsiPushUtc).TotalMilliseconds < 1200) return;
                 lastGsiSig = sig;
                 lastGsiPushUtc = DateTime.UtcNow;
@@ -2934,8 +2985,10 @@ namespace LeetifyStatsPC
                     { "type", "gsiState" },
                     { "active", true },
                     { "map", mapName },
+                    { "mode", mapMode },
                     { "phase", mapPhase },
                     { "roundPhase", roundPhase },
+                    { "roundWinTeam", roundWinTeam },
                     { "round", roundNum },
                     { "ctScore", ctScore },
                     { "tScore", tScore },
@@ -2946,7 +2999,11 @@ namespace LeetifyStatsPC
                     { "assists", assists },
                     { "mvps", mvps },
                     { "health", hp },
-                    { "equipValue", equip }
+                    { "equipValue", equip },
+                    { "roundKills", roundKills },
+                    { "roundKillHs", roundKillHs },
+                    { "roundTotalDmg", roundTotalDmg >= 0 ? (object)roundTotalDmg : null },
+                    { "prevRound", gsiLastCompletedRound }
                 });
             }
             catch { }
@@ -4269,14 +4326,17 @@ namespace LeetifyStatsPC
                             });
                         }
 
-                        // Expand zero-key match history from /app/matches/list UUIDs (up to 25 total matches)
+                        // Expand zero-key match history from /app/matches/list UUIDs (up to 100 total matches, progressive UI push)
                         if (string.IsNullOrEmpty(viewingFriendSid) && !string.IsNullOrEmpty(currentSteam64) && discoveredUuids.Count > 0)
                         {
                             HashSet<string> existingIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                            foreach (object em in currentMatches)
+                            if (currentMatches != null)
                             {
-                                string eid = GetMatchId(em as Dictionary<string, object>);
-                                if (!string.IsNullOrEmpty(eid)) existingIds.Add(eid);
+                                foreach (object em in currentMatches)
+                                {
+                                    string eid = GetMatchId(em as Dictionary<string, object>);
+                                    if (!string.IsNullOrEmpty(eid)) existingIds.Add(eid);
+                                }
                             }
                             List<string> toHydrate = new List<string>();
                             foreach (string uid in discoveredUuids)
@@ -4288,30 +4348,72 @@ namespace LeetifyStatsPC
                             {
                                 var _bgHydrate = Task.Run(async delegate
                                 {
-                                    bool addedAny = false;
-                                    foreach (string uid in toHydrate)
+                                    try
                                     {
-                                        int hRem;
-                                        if (IsRateLimited(out hRem)) break;
-                                        Dictionary<string, object> details = await FetchMatchDetailsAsync(uid, false);
-                                        if (details != null)
+                                        List<Dictionary<string, object>> pendingBatch = new List<Dictionary<string, object>>();
+                                        bool isFirstBatch = true;
+                                        Action<List<Dictionary<string, object>>> flushBatch = delegate(List<Dictionary<string, object>> batch)
                                         {
-                                            if (!string.IsNullOrEmpty(viewingFriendSid)) break;
-                                            if (currentMatches.All(x => !string.Equals(GetMatchId(x as Dictionary<string, object>), uid, StringComparison.OrdinalIgnoreCase)))
+                                            if (batch == null || batch.Count == 0 || this.IsDisposed) return;
+                                            try
                                             {
-                                                currentMatches.Add(details);
-                                                addedAny = true;
+                                                this.BeginInvoke(new Action(delegate
+                                                {
+                                                    if (this.IsDisposed || !string.IsNullOrEmpty(viewingFriendSid)) return;
+                                                    if (currentMatches == null) currentMatches = new List<object>();
+                                                    HashSet<string> curIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                                                    foreach (object cm in currentMatches)
+                                                    {
+                                                        string cid = GetMatchId(cm as Dictionary<string, object>);
+                                                        if (!string.IsNullOrEmpty(cid)) curIds.Add(cid);
+                                                    }
+                                                    bool changed = false;
+                                                    foreach (Dictionary<string, object> item in batch)
+                                                    {
+                                                        string iid = GetMatchId(item);
+                                                        if (!string.IsNullOrEmpty(iid) && curIds.Add(iid))
+                                                        {
+                                                            currentMatches.Add(item);
+                                                            changed = true;
+                                                        }
+                                                    }
+                                                    if (changed)
+                                                    {
+                                                        currentMatches = currentMatches
+                                                            .OrderByDescending(x => ParseMatchSortTime(x as Dictionary<string, object>))
+                                                            .Take(100)
+                                                            .ToList();
+                                                        SaveDiskCaches();
+                                                        PushDataToDash();
+                                                    }
+                                                }));
+                                            }
+                                            catch (Exception invEx) { LogError("ScrapeMatchListAUAsync.Flush", invEx); }
+                                        };
+
+                                        foreach (string uid in toHydrate)
+                                        {
+                                            int hRem;
+                                            if (IsRateLimited(out hRem)) break;
+                                            if (!string.IsNullOrEmpty(viewingFriendSid) || this.IsDisposed) break;
+                                            Dictionary<string, object> details = await FetchMatchDetailsAsync(uid, false);
+                                            if (details != null)
+                                            {
+                                                pendingBatch.Add(details);
+                                                if ((isFirstBatch && pendingBatch.Count >= 3) || pendingBatch.Count >= 5)
+                                                {
+                                                    flushBatch(new List<Dictionary<string, object>>(pendingBatch));
+                                                    pendingBatch.Clear();
+                                                    isFirstBatch = false;
+                                                }
                                             }
                                         }
+                                        if (pendingBatch.Count > 0 && string.IsNullOrEmpty(viewingFriendSid) && !this.IsDisposed)
+                                        {
+                                            flushBatch(pendingBatch);
+                                        }
                                     }
-                                    if (addedAny && string.IsNullOrEmpty(viewingFriendSid))
-                                    {
-                                        currentMatches = currentMatches
-                                            .OrderByDescending(x => ParseMatchSortTime(x as Dictionary<string, object>))
-                                            .ToList();
-                                        SaveDiskCaches();
-                                        PushDataToDash();
-                                    }
+                                    catch (Exception hyEx) { LogError("ScrapeMatchListAUAsync.Hydrate", hyEx); }
                                 });
                             }
                         }
@@ -5026,41 +5128,69 @@ namespace LeetifyStatsPC
                         object[] rmArr = GetArray(miniProf, "recentMatches") ?? GetArray(miniProf, "recent_matches");
                         if (rmArr != null && rmArr.Length > 0)
                         {
-                            List<object> matchUuids = new List<object>();
+                            List<object> miniUuids = new List<object>();
                             for (int i = 0; i < rmArr.Length; i++)
                             {
                                 Dictionary<string, object> rObj = rmArr[i] as Dictionary<string, object>;
                                 if (rObj == null) continue;
                                 string rMid = GetStr(rObj, "id");
-                                if (IsValidUuid(rMid) && !matchUuids.Contains(rMid))
-                                    matchUuids.Add(rMid);
+                                if (IsValidUuid(rMid) && !miniUuids.Contains(rMid))
+                                    miniUuids.Add(rMid);
                             }
-                            if (string.Equals(sid, currentSteam64, StringComparison.OrdinalIgnoreCase))
+                            if (miniUuids.Count > 0)
                             {
-                                lock (cacheLock)
+                                List<object> resolvedMini = await ResolveMatchIdsAsync(miniUuids.ToArray(), 5);
+                                HashSet<string> seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                                foreach (object em in resolvedMini)
                                 {
-                                    foreach (string k in matchHistoryAU.Keys)
+                                    string eid = GetMatchId(em as Dictionary<string, object>);
+                                    if (!string.IsNullOrEmpty(eid)) seenIds.Add(eid);
+                                }
+
+                                if (string.Equals(sid, currentSteam64, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    List<string> uncachedAu = new List<string>();
+                                    lock (cacheLock)
                                     {
-                                        if (matchUuids.Count >= 100) break;
-                                        if (IsValidUuid(k) && !matchUuids.Contains(k))
-                                            matchUuids.Add(k);
+                                        foreach (string k in matchHistoryAU.Keys)
+                                        {
+                                            if (resolvedMini.Count >= 100) break;
+                                            if (!IsValidUuid(k) || seenIds.Contains(k)) continue;
+                                            if (matchCache.ContainsKey(k) && matchCache[k] != null)
+                                            {
+                                                resolvedMini.Add(matchCache[k]);
+                                                seenIds.Add(k);
+                                            }
+                                            else
+                                            {
+                                                uncachedAu.Add(k);
+                                            }
+                                        }
+                                    }
+                                    if (resolvedMini.Count < 10 && uncachedAu.Count > 0)
+                                    {
+                                        int syncLimit = Math.Min(5, uncachedAu.Count);
+                                        for (int ui = 0; ui < syncLimit && resolvedMini.Count < 10; ui++)
+                                        {
+                                            int sRem;
+                                            if (IsRateLimited(out sRem)) break;
+                                            Dictionary<string, object> fetched = await FetchMatchDetailsAsync(uncachedAu[ui], false);
+                                            if (fetched != null)
+                                            {
+                                                string fid = GetMatchId(fetched);
+                                                if (!string.IsNullOrEmpty(fid) && seenIds.Add(fid))
+                                                    resolvedMini.Add(fetched);
+                                            }
+                                        }
                                     }
                                 }
-                            }
-                            if (matchUuids.Count > 0)
-                            {
-                                List<object> resolvedMini = await ResolveMatchIdsAsync(matchUuids.ToArray(), 100);
+
                                 if (allowLocalSharedFallback)
                                 {
                                     List<object> cachedExtras = FindLocalSharedMatchesForPlayer(sid);
-                                    HashSet<string> seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                                    foreach (object em in resolvedMini)
-                                    {
-                                        string eid = GetMatchId(em as Dictionary<string, object>);
-                                        if (!string.IsNullOrEmpty(eid)) seenIds.Add(eid);
-                                    }
                                     foreach (object cm in cachedExtras)
                                     {
+                                        if (resolvedMini.Count >= 100) break;
                                         string cid = GetMatchId(cm as Dictionary<string, object>);
                                         if (!string.IsNullOrEmpty(cid) && seenIds.Add(cid))
                                             resolvedMini.Add(cm);
@@ -5070,6 +5200,7 @@ namespace LeetifyStatsPC
                                 {
                                     resolvedMini = resolvedMini
                                         .OrderByDescending(x => ParseMatchSortTime(x as Dictionary<string, object>))
+                                        .Take(100)
                                         .ToList();
                                     lastPublicApiUnauthorized = false;
                                     result.Matches = resolvedMini;
@@ -5083,15 +5214,75 @@ namespace LeetifyStatsPC
                 catch { }
             }
 
-            // 3. Cached profile (UUID-backed entries or full match objects only)
+            // 3. Cached profile (hydrate stubs from matchCache + merge local full matches, never return raw stubs when full matches exist)
             Dictionary<string, object> prof = GetCachedProfile(sid);
             if (prof != null)
             {
                 object[] rm = GetArray(prof, "recent_matches") ?? GetArray(prof, "games");
                 List<object> usableCached = FilterUsableMatches(rm);
-                if (usableCached.Count > 0)
+                List<object> merged = new List<object>();
+                Dictionary<string, int> mergedIdx = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+                Action<Dictionary<string, object>> addMerged = delegate(Dictionary<string, object> cand)
                 {
-                    result.Matches = usableCached;
+                    if (cand == null) return;
+                    string cid = GetMatchId(cand);
+                    if (!string.IsNullOrEmpty(cid) && mergedIdx.ContainsKey(cid))
+                    {
+                        int idx = mergedIdx[cid];
+                        Dictionary<string, object> oldM = merged[idx] as Dictionary<string, object>;
+                        if (IsFullMatchRoster(cand) && !IsFullMatchRoster(oldM))
+                            merged[idx] = cand;
+                        return;
+                    }
+                    if (!string.IsNullOrEmpty(cid)) mergedIdx[cid] = merged.Count;
+                    merged.Add(cand);
+                };
+
+                for (int i = 0; i < usableCached.Count; i++)
+                {
+                    Dictionary<string, object> entry = usableCached[i] as Dictionary<string, object>;
+                    if (entry == null) continue;
+                    string eid = GetMatchId(entry);
+                    Dictionary<string, object> fullFromCache = null;
+                    if (!string.IsNullOrEmpty(eid))
+                    {
+                        lock (cacheLock)
+                        {
+                            if (matchCache.ContainsKey(eid) && IsFullMatchRoster(matchCache[eid]))
+                                fullFromCache = matchCache[eid];
+                        }
+                    }
+                    addMerged(fullFromCache != null ? fullFromCache : entry);
+                }
+
+                if (allowLocalSharedFallback)
+                {
+                    List<object> localFull = FindLocalSharedMatchesForPlayer(sid);
+                    for (int i = 0; i < localFull.Count; i++)
+                    {
+                        addMerged(localFull[i] as Dictionary<string, object>);
+                    }
+                }
+
+                List<object> fullOnly = merged.Where(x => IsFullMatchRoster(x as Dictionary<string, object>)).ToList();
+                if (fullOnly.Count > 0)
+                {
+                    fullOnly = fullOnly
+                        .OrderByDescending(x => ParseMatchSortTime(x as Dictionary<string, object>))
+                        .Take(100)
+                        .ToList();
+                    result.Matches = fullOnly;
+                    result.SharedLocalOnly = false;
+                    return result;
+                }
+
+                if (merged.Count > 0)
+                {
+                    result.Matches = merged
+                        .OrderByDescending(x => ParseMatchSortTime(x as Dictionary<string, object>))
+                        .Take(100)
+                        .ToList();
                     result.SharedLocalOnly = false;
                     return result;
                 }
@@ -5135,7 +5326,10 @@ namespace LeetifyStatsPC
                 }
             }
 
-            string body = await HttpGetPublicPacedAsync(PUBLIC_API + "/v2/matches/" + Uri.EscapeDataString(mid));
+            string body = "";
+            bool tryPublic = !string.IsNullOrEmpty(currentApiKey) || !lastPublicApiUnauthorized;
+            if (tryPublic)
+                body = await HttpGetPublicPacedAsync(PUBLIC_API + "/v2/matches/" + Uri.EscapeDataString(mid));
             bool fromInternalGame = false;
             if (string.IsNullOrEmpty(body) && IsValidUuid(mid))
             {
@@ -5831,6 +6025,14 @@ namespace LeetifyStatsPC
 
         private void PushDataToDash()
         {
+            if (this.InvokeRequired)
+            {
+                if (!this.IsDisposed)
+                {
+                    try { this.BeginInvoke(new Action(PushDataToDash)); } catch { }
+                }
+                return;
+            }
             Dictionary<string, object> profsCopy = new Dictionary<string, object>();
             lock (cacheLock)
             {
@@ -5845,7 +6047,8 @@ namespace LeetifyStatsPC
                 foreach (var kv in matchHistoryAU) histAuCopy[kv.Key] = kv.Value;
             }
 
-            List<object> activeMatches = string.IsNullOrEmpty(viewingFriendSid) ? currentMatches : friendMatches;
+            List<object> srcList = string.IsNullOrEmpty(viewingFriendSid) ? currentMatches : friendMatches;
+            List<object> activeMatches = srcList != null ? new List<object>(srcList) : new List<object>();
             PostToDash(new Dictionary<string, object>
             {
                 { "type", "dataLoaded" },
@@ -5866,12 +6069,13 @@ namespace LeetifyStatsPC
 
         private void PostToDash(Dictionary<string, object> payload)
         {
-            if (!dashReady || webDash.CoreWebView2 == null) return;
+            if (!dashReady || this.IsDisposed) return;
             if (this.InvokeRequired)
             {
-                this.BeginInvoke(new Action(delegate { PostToDash(payload); }));
+                try { this.BeginInvoke(new Action(delegate { PostToDash(payload); })); } catch { }
                 return;
             }
+            if (webDash == null || webDash.CoreWebView2 == null) return;
             try
             {
                 Dictionary<string, object> outPayload = payload;
@@ -6082,7 +6286,7 @@ namespace LeetifyStatsPC
                 if (!string.IsNullOrEmpty(lg)) currentLang = lg;
                 autoUpdateEnabled = GetBool(d, "autoUpdate", false);
                 lastUpdateSha = GetStr(d, "lastUpdateSha");
-                minimizeToTray = GetBool(d, "minimizeToTray", true);
+                minimizeToTray = GetBool(d, "minimizeToTray", false);
                 matchNotifyEnabled = GetBool(d, "matchNotifyEnabled", true);
             }
             catch (Exception ex) { LogError("LoadSession", ex); }
