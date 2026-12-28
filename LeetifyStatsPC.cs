@@ -144,6 +144,15 @@ namespace LeetifyStatsPC
         private bool friendMatchesSharedOnly = false;
         private int currentMatchIndex = 0;
 
+        // Isolated full-screen Player Inspector state (A2): never overwrites My Account state
+        private string inspectorSid = "";
+        private string inspectorName = "";
+        private List<object> inspectorMatches = new List<object>();
+        private int inspectorMatchIndex = 0;
+        private bool inspectorSharedOnly = false;
+        private Dictionary<string, Dictionary<string, object>> inspectorMatchAU = new Dictionary<string, Dictionary<string, object>>();
+        private bool activeScraperIsInspector = false;
+
         private class PlayerMatchesResult
         {
             public List<object> Matches = new List<object>();
@@ -1077,6 +1086,12 @@ namespace LeetifyStatsPC
                     {
                         StartMatchTableDomScraper();
                     }
+                    else if (u.IndexOf("csst.at/profile/", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                             u.IndexOf("cstracker.gg/players/", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                             u.IndexOf("app.scope.gg/profile/", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        Task ignoredExt = TryIngestVisibleExternalProfileAsync(u);
+                    }
                 }
                 catch { }
             };
@@ -1525,12 +1540,13 @@ namespace LeetifyStatsPC
             if (parsed == null || parsed.Count == 0) return;
 
             int sidCount = 0;
+            Dictionary<string, Dictionary<string, object>> targetAU = activeScraperIsInspector ? inspectorMatchAU : matchOfficialAU;
             foreach (var kv in parsed)
             {
                 Dictionary<string, object> rec = kv.Value as Dictionary<string, object>;
                 if (rec != null)
                 {
-                    matchOfficialAU[kv.Key] = rec;
+                    targetAU[kv.Key] = rec;
                     if (!kv.Key.StartsWith("name:", StringComparison.OrdinalIgnoreCase)) sidCount++;
                 }
             }
@@ -1538,6 +1554,7 @@ namespace LeetifyStatsPC
             PostToDash(new Dictionary<string, object>
             {
                 { "type", "matchAUUpdated" },
+                { "forInspector", activeScraperIsInspector },
                 { "matchAU", parsed }
             });
             int playerCount = sidCount > 0 ? sidCount : parsed.Count;
@@ -1649,12 +1666,13 @@ namespace LeetifyStatsPC
                     {
                         bestCount = parsed.Count;
                         int sidCount = 0;
+                        Dictionary<string, Dictionary<string, object>> targetAU = activeScraperIsInspector ? inspectorMatchAU : matchOfficialAU;
                         foreach (var kv in parsed)
                         {
                             Dictionary<string, object> rec = kv.Value as Dictionary<string, object>;
                             if (rec != null)
                             {
-                                matchOfficialAU[kv.Key] = rec;
+                                targetAU[kv.Key] = rec;
                                 if (!kv.Key.StartsWith("name:", StringComparison.OrdinalIgnoreCase)) sidCount++;
                             }
                         }
@@ -1662,6 +1680,7 @@ namespace LeetifyStatsPC
                         PostToDash(new Dictionary<string, object>
                         {
                             { "type", "matchAUUpdated" },
+                            { "forInspector", activeScraperIsInspector },
                             { "matchAU", parsed }
                         });
                         int playerCount = sidCount > 0 ? sidCount : parsed.Count;
@@ -1992,7 +2011,7 @@ namespace LeetifyStatsPC
                 currentMatchIndex = idx;
                 await LoadAndDisplayMatchAsync(isFriend ? friendMatches : currentMatches, idx, false);
             }
-            else if (action == "loadFriendMatches")
+            else if (action == "inspectPlayer" || action == "loadFriendMatches")
             {
                 string fSid = ExtractSteam64FromText(GetStr(msg, "steam64"));
                 string fName = GetStr(msg, "name");
@@ -2000,16 +2019,92 @@ namespace LeetifyStatsPC
                 bool silent = GetBool(msg, "silent", false);
                 if (!string.IsNullOrEmpty(fSid))
                 {
-                    await SyncFriendAsync(fSid, fName, force, silent);
+                    await InspectPlayerAsync(fSid, fName, force, silent);
                 }
+            }
+            else if (action == "loadInspectorMatchDetails")
+            {
+                int idx = GetInt(msg, "matchIndex", 0);
+                if (inspectorMatches != null && inspectorMatches.Count > 0)
+                {
+                    inspectorMatchIndex = idx;
+                    await LoadInspectorMatchAsync(idx, false);
+                }
+            }
+            else if (action == "closeInspector")
+            {
+                inspectorSid = "";
+                inspectorName = "";
+                inspectorSharedOnly = false;
+                activeScraperIsInspector = false;
+                viewingFriendSid = "";
+                viewingFriendName = "";
+                friendMatchesSharedOnly = false;
             }
             else if (action == "exitFriendView")
             {
+                inspectorSid = "";
+                inspectorName = "";
+                inspectorSharedOnly = false;
+                activeScraperIsInspector = false;
                 viewingFriendSid = "";
                 viewingFriendName = "";
                 friendMatchesSharedOnly = false;
                 currentMatchIndex = 0;
                 PushDataToDash();
+            }
+            else if (action == "loadFriendsSummary")
+            {
+                object rawArr;
+                List<string> sids = new List<string>();
+                if (msg.TryGetValue("steam64s", out rawArr) && rawArr is object[])
+                {
+                    foreach (object o in (object[])rawArr)
+                    {
+                        string s = ExtractSteam64FromText(o == null ? "" : o.ToString());
+                        if (!string.IsNullOrEmpty(s) && !sids.Contains(s)) sids.Add(s);
+                    }
+                }
+                Dictionary<string, object> cachedMap = new Dictionary<string, object>();
+                List<string> missing = new List<string>();
+                foreach (string s in sids)
+                {
+                    Dictionary<string, object> cp = GetCachedProfile(s);
+                    if (cp != null) cachedMap[s] = cp;
+                    if (cp == null || !ProfileHasAU(cp)) missing.Add(s);
+                }
+                PostToDash(new Dictionary<string, object>
+                {
+                    { "type", "friendsSummaryLoaded" },
+                    { "profiles", cachedMap }
+                });
+                if (missing.Count > 0)
+                {
+                    int limit = missing.Count > 12 ? 12 : missing.Count;
+                    List<string> toFetch = missing.GetRange(0, limit);
+                    var _bgFriends = Task.Run(async delegate
+                    {
+                        foreach (string targetSid in toFetch)
+                        {
+                            try
+                            {
+                                int rem;
+                                if (IsRateLimited(out rem)) break;
+                                Dictionary<string, object> p = await FetchProfilePacedAsync(targetSid, false);
+                                if (p != null)
+                                {
+                                    PostToDash(new Dictionary<string, object>
+                                    {
+                                        { "type", "profileUpdated" },
+                                        { "steam64", targetSid },
+                                        { "profile", p }
+                                    });
+                                }
+                            }
+                            catch { }
+                        }
+                    });
+                }
             }
             else if (action == "loadOverallProfile")
             {
@@ -3425,10 +3520,216 @@ namespace LeetifyStatsPC
             }
         }
 
+        private async Task InspectPlayerAsync(string sid, string name, bool force, bool silent)
+        {
+            if (string.IsNullOrEmpty(sid)) return;
+            inspectorSid = sid;
+            inspectorName = name ?? "";
+            inspectorMatchIndex = 0;
+            inspectorSharedOnly = false;
+            inspectorMatchAU = new Dictionary<string, Dictionary<string, object>>();
+
+            // Immediately push cached profile so the Inspector Profile tab renders instantaneously
+            Dictionary<string, object> cachedProf = GetCachedProfile(sid);
+            if (!force && cachedProf != null)
+            {
+                if (string.IsNullOrEmpty(inspectorName)) inspectorName = GetStr(cachedProf, "name");
+                PostToDash(new Dictionary<string, object>
+                {
+                    { "type", "overallProfileLoaded" },
+                    { "steam64", sid },
+                    { "profile", cachedProf }
+                });
+            }
+
+            // Refresh profile in background if missing A/U or rich stats
+            if (force || cachedProf == null || !ProfileHasAU(cachedProf) || !ProfileHasRichWebStats(cachedProf))
+            {
+                string targetSid = sid;
+                bool forceFetch = force;
+                var _bgProf = Task.Run(async delegate
+                {
+                    try
+                    {
+                        Dictionary<string, object> prof = await FetchProfilePacedAsync(targetSid, forceFetch);
+                        if (prof != null)
+                        {
+                            PostToDash(new Dictionary<string, object>
+                            {
+                                { "type", "overallProfileLoaded" },
+                                { "steam64", targetSid },
+                                { "profile", prof }
+                            });
+                        }
+                    }
+                    catch { }
+                });
+            }
+
+            if (!silent)
+            {
+                PostToDash(new Dictionary<string, object> { { "type", "loading" }, { "text", "正在載入玩家子頁面資料..." } });
+            }
+
+            try
+            {
+                PlayerMatchesResult res = await FetchPlayerMatchesExAsync(sid, true);
+                if (!string.Equals(inspectorSid, sid, StringComparison.OrdinalIgnoreCase)) return;
+
+                List<object> matches = (res != null && res.Matches != null) ? res.Matches : new List<object>();
+                bool sharedOnly = (res != null && res.SharedLocalOnly);
+
+                string resolvedName = name;
+                if (string.IsNullOrEmpty(resolvedName))
+                {
+                    Dictionary<string, object> cp = GetCachedProfile(sid);
+                    resolvedName = GetStr(cp, "name");
+                }
+                if (string.IsNullOrEmpty(resolvedName) && matches.Count > 0)
+                {
+                    Dictionary<string, object> firstM = matches[0] as Dictionary<string, object>;
+                    object[] stArr = GetMatchStatsArray(firstM);
+                    if (stArr != null)
+                    {
+                        foreach (object item in stArr)
+                        {
+                            Dictionary<string, object> p = item as Dictionary<string, object>;
+                            if (p == null) continue;
+                            string psid = GetStr(p, "steam64_id");
+                            if (string.IsNullOrEmpty(psid)) psid = GetStr(p, "steam64Id");
+                            if (string.IsNullOrEmpty(psid)) psid = GetStr(p, "steam_id");
+                            if (string.Equals(psid, sid, StringComparison.OrdinalIgnoreCase))
+                            {
+                                resolvedName = GetStr(p, "name");
+                                if (string.IsNullOrEmpty(resolvedName)) resolvedName = GetStr(p, "username");
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (string.IsNullOrEmpty(resolvedName))
+                {
+                    Dictionary<string, object> fProf = await FetchProfilePacedAsync(sid, false);
+                    resolvedName = GetStr(fProf, "name");
+                }
+
+                if (!string.Equals(inspectorSid, sid, StringComparison.OrdinalIgnoreCase)) return;
+                inspectorName = resolvedName ?? "";
+                inspectorMatches = matches;
+                inspectorSharedOnly = sharedOnly;
+                inspectorMatchIndex = 0;
+
+                if (inspectorMatches.Count > 0)
+                {
+                    await LoadInspectorMatchAsync(0, force);
+                }
+                else
+                {
+                    PushInspectorDataToDash(true, "查無此玩家的公開對局紀錄（該玩家未註冊 Leetify 或設為私人，且本機無共同對局快取）。");
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!string.Equals(inspectorSid, sid, StringComparison.OrdinalIgnoreCase)) return;
+                PushInspectorDataToDash(true, "讀取玩家對局失敗：" + ex.Message);
+            }
+        }
+
+        private async Task LoadInspectorMatchAsync(int idx, bool forceMatchReload)
+        {
+            if (inspectorMatches == null || inspectorMatches.Count == 0) return;
+            if (idx < 0 || idx >= inspectorMatches.Count) idx = 0;
+            inspectorMatchIndex = idx;
+
+            Dictionary<string, object> m = inspectorMatches[idx] as Dictionary<string, object>;
+            if (m == null) return;
+
+            string mid = GetMatchId(m);
+            currentMatchId = mid;
+            activeScraperIsInspector = true;
+            if (autoSweepCts != null) { try { autoSweepCts.Cancel(); } catch { } }
+
+            bool hasFullStats = IsFullMatchRoster(m);
+            bool isUuid = IsValidUuid(mid);
+
+            if (isUuid && (!hasFullStats || forceMatchReload))
+            {
+                Dictionary<string, object> details = await FetchMatchDetailsAsync(mid, forceMatchReload);
+                if (details != null)
+                {
+                    inspectorMatches[idx] = details;
+                    m = details;
+                }
+            }
+
+            if (isUuid && leetifyReady && webLeetify.CoreWebView2 != null && !isLoggingInMode)
+            {
+                string targetUrl = LEETIFY_MATCH_BASE + mid + "/overview";
+                webLeetify.CoreWebView2.Navigate(targetUrl);
+                StartMatchTableDomScraper();
+            }
+
+            RebuildNameToSidMap(m);
+            inspectorMatchAU = new Dictionary<string, Dictionary<string, object>>();
+
+            PushInspectorDataToDash(false, "");
+            SaveDiskCaches();
+            SetStatus("✅ 已載入玩家子頁面：" + (string.IsNullOrEmpty(inspectorName) ? inspectorSid : inspectorName));
+        }
+
+        private void PushInspectorDataToDash(bool noMatches, string noticeText)
+        {
+            Dictionary<string, object> profsCopy = new Dictionary<string, object>();
+            HashSet<string> neededSids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrEmpty(currentSteam64)) neededSids.Add(currentSteam64);
+            if (!string.IsNullOrEmpty(inspectorSid)) neededSids.Add(inspectorSid);
+            if (inspectorMatches != null)
+            {
+                for (int i = 0; i < inspectorMatches.Count && i < 20; i++)
+                {
+                    Dictionary<string, object> mm = inspectorMatches[i] as Dictionary<string, object>;
+                    if (mm == null) continue;
+                    foreach (string ps in ExtractMatchPlayerSteam64s(mm))
+                    {
+                        if (!string.IsNullOrEmpty(ps)) neededSids.Add(ps);
+                    }
+                }
+            }
+            lock (cacheLock)
+            {
+                foreach (string s in neededSids)
+                {
+                    if (profileCache.ContainsKey(s)) profsCopy[s] = profileCache[s];
+                }
+            }
+            Dictionary<string, object> auCopy = new Dictionary<string, object>();
+            foreach (var kv in inspectorMatchAU) auCopy[kv.Key] = kv.Value;
+            Dictionary<string, object> histAuCopy = new Dictionary<string, object>();
+            lock (cacheLock)
+            {
+                foreach (var kv in matchHistoryAU) histAuCopy[kv.Key] = kv.Value;
+            }
+            PostToDash(new Dictionary<string, object>
+            {
+                { "type", "inspectorLoaded" },
+                { "steam64", inspectorSid },
+                { "userName", inspectorName },
+                { "matches", inspectorMatches },
+                { "profiles", profsCopy },
+                { "matchAU", auCopy },
+                { "matchHistoryAU", histAuCopy },
+                { "sharedOnly", inspectorSharedOnly },
+                { "noMatches", noMatches },
+                { "noticeText", noticeText ?? "" },
+                { "currentMatchIndex", inspectorMatchIndex }
+            });
+        }
+
         private async Task LoadAndDisplayMatchAsync(List<object> list, int idx, bool forceMatchReload)
         {
             if (list == null || list.Count == 0) return;
             if (idx < 0 || idx >= list.Count) idx = 0;
+            activeScraperIsInspector = false;
 
             Dictionary<string, object> m = list[idx] as Dictionary<string, object>;
             if (m == null) return;
@@ -3471,7 +3772,7 @@ namespace LeetifyStatsPC
 
         private void RecordCurrentPlayerMatchHistoryAU(Dictionary<string, object> parsed)
         {
-            if (parsed == null || !string.IsNullOrEmpty(viewingFriendSid) || string.IsNullOrEmpty(currentMatchId) || string.IsNullOrEmpty(currentSteam64)) return;
+            if (activeScraperIsInspector || parsed == null || !string.IsNullOrEmpty(viewingFriendSid) || string.IsNullOrEmpty(currentMatchId) || string.IsNullOrEmpty(currentSteam64)) return;
             Dictionary<string, object> mine = null;
             if (parsed.ContainsKey(currentSteam64)) mine = parsed[currentSteam64] as Dictionary<string, object>;
             if (mine == null && !string.IsNullOrEmpty(currentUserName))
@@ -3627,9 +3928,10 @@ namespace LeetifyStatsPC
                 return;
             }
 
-            List<object> list = string.IsNullOrEmpty(viewingFriendSid) ? currentMatches : friendMatches;
-            if (list == null || currentMatchIndex < 0 || currentMatchIndex >= list.Count) return;
-            Dictionary<string, object> m = list[currentMatchIndex] as Dictionary<string, object>;
+            List<object> list = activeScraperIsInspector ? inspectorMatches : (string.IsNullOrEmpty(viewingFriendSid) ? currentMatches : friendMatches);
+            int mIdx = activeScraperIsInspector ? inspectorMatchIndex : currentMatchIndex;
+            if (list == null || mIdx < 0 || mIdx >= list.Count) return;
+            Dictionary<string, object> m = list[mIdx] as Dictionary<string, object>;
             if (m == null) return;
 
             List<string> sids = new List<string>();
@@ -3679,9 +3981,10 @@ namespace LeetifyStatsPC
             int rem;
             if (IsRateLimited(out rem)) return;
 
-            List<object> list = string.IsNullOrEmpty(viewingFriendSid) ? currentMatches : friendMatches;
-            if (list == null || currentMatchIndex < 0 || currentMatchIndex >= list.Count) return;
-            Dictionary<string, object> m = list[currentMatchIndex] as Dictionary<string, object>;
+            List<object> list = activeScraperIsInspector ? inspectorMatches : (string.IsNullOrEmpty(viewingFriendSid) ? currentMatches : friendMatches);
+            int mIdx = activeScraperIsInspector ? inspectorMatchIndex : currentMatchIndex;
+            if (list == null || mIdx < 0 || mIdx >= list.Count) return;
+            Dictionary<string, object> m = list[mIdx] as Dictionary<string, object>;
             if (m == null) return;
 
             List<string> missing = new List<string>();
@@ -4529,8 +4832,9 @@ namespace LeetifyStatsPC
                     if (aim > 0 || util > 0)
                     {
                         Dictionary<string, object> au = new Dictionary<string, object> { { "aim", aim }, { "utility", util } };
-                        if (!string.IsNullOrEmpty(sid)) { matchOfficialAU[sid] = au; found[sid] = au; }
-                        if (!string.IsNullOrEmpty(nm)) { string nk = "name:" + nm.Trim().ToLowerInvariant(); matchOfficialAU[nk] = au; found[nk] = au; }
+                        Dictionary<string, Dictionary<string, object>> targetAU = activeScraperIsInspector ? inspectorMatchAU : matchOfficialAU;
+                        if (!string.IsNullOrEmpty(sid)) { targetAU[sid] = au; found[sid] = au; }
+                        if (!string.IsNullOrEmpty(nm)) { string nk = "name:" + nm.Trim().ToLowerInvariant(); targetAU[nk] = au; found[nk] = au; }
                     }
                 }
 
@@ -4539,6 +4843,7 @@ namespace LeetifyStatsPC
                     PostToDash(new Dictionary<string, object>
                     {
                         { "type", "matchAUUpdated" },
+                        { "forInspector", activeScraperIsInspector },
                         { "matchAU", found }
                     });
                 }
@@ -4894,6 +5199,11 @@ namespace LeetifyStatsPC
             if (string.IsNullOrEmpty(text)) return "";
             string s = text;
             string[,] map = new string[,] {
+                { "正在載入玩家子頁面資料...", "Loading player inspector data..." },
+                { "已載入玩家子頁面：", "Loaded player inspector: " },
+                { "讀取玩家對局失敗：", "Failed to load player matches: " },
+                { "已從 ", "Imported extra player info from " },
+                { " 匯入玩家補充資訊", "" },
                 { "已成功安裝 CS2 GSI 設定檔！重開 CS2 後即自動啟用即時比分與完賽同步。", "CS2 GSI config installed! Restart CS2 to enable live scores & auto post-match sync." },
                 { "安裝 CS2 GSI 設定檔失敗：", "Failed to install CS2 GSI config: " },
                 { "已取消選擇 CS2 cfg 資料夾", "CS2 cfg folder selection cancelled." },
@@ -5144,11 +5454,160 @@ namespace LeetifyStatsPC
             catch { }
         }
 
+        private async Task TryIngestVisibleExternalProfileAsync(string url)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(url) || webLeetify == null || webLeetify.CoreWebView2 == null) return;
+                string sourceKey = "";
+                string sourceLabel = "";
+                string domain = "";
+                if (url.IndexOf("csst.at/profile/", StringComparison.OrdinalIgnoreCase) >= 0)
+                { sourceKey = "csstat"; sourceLabel = "csst.at"; domain = "csst.at"; }
+                else if (url.IndexOf("cstracker.gg/players/", StringComparison.OrdinalIgnoreCase) >= 0)
+                { sourceKey = "cstracker"; sourceLabel = "CSTracker"; domain = "cstracker.gg"; }
+                else if (url.IndexOf("app.scope.gg/profile/", StringComparison.OrdinalIgnoreCase) >= 0)
+                { sourceKey = "scope"; sourceLabel = "SCOPE.GG"; domain = "scope.gg"; }
+                else return;
+
+                string sid = ExtractSteam64FromText(url);
+                if (string.IsNullOrEmpty(sid)) return;
+
+                await Task.Delay(1200);
+                if (webLeetify == null || webLeetify.CoreWebView2 == null) return;
+                string curUrl = webLeetify.CoreWebView2.Source ?? "";
+                if (curUrl.IndexOf(domain, StringComparison.OrdinalIgnoreCase) < 0) return;
+
+                string js = @"(function(){
+  try {
+    var title = (document.title || '').toString();
+    if (/Just a moment|Attention Required|Cloudflare|Verify you are human/i.test(title)) return '{}';
+    if (document.querySelector('#challenge-running, .cf-turnstile, iframe[src*=""challenges.cloudflare""]')) return '{}';
+    var out = {};
+    var h1 = document.querySelector('h1');
+    var name = '';
+    if (h1 && h1.innerText) name = h1.innerText.trim().split('\n')[0].trim();
+    if (!name) {
+      var og = document.querySelector('meta[property=""og:title""]');
+      if (og && og.content) name = og.content.replace(/\s*[-|·•].*(csst\.at|cstracker|scope\.gg|cs2).*$/i, '').trim();
+    }
+    if (name && name.length >= 2 && name.length <= 48) out.name = name;
+    var imgs = document.querySelectorAll('img[src*=""steamstatic""], img[src*=""steamcdn""], img[src*=""avatars""]');
+    for (var i = 0; i < imgs.length; i++) {
+      var src = imgs[i].getAttribute('src') || '';
+      if (src && src.indexOf('http') === 0) { out.avatar = src; break; }
+    }
+    var txt = (document.body ? (document.body.innerText || '') : '').replace(/\s+/g, ' ');
+    var pm = txt.match(/(?:Premier|CS\s*Rating)[^0-9]{0,20}(\d{1,2}[,\s]\d{3}|\d{4,5})/i);
+    if (pm) { var pv = parseInt(pm[1].replace(/[,\s]/g, ''), 10); if (pv >= 1000 && pv <= 45000) out.premier = pv; }
+    var fl = txt.match(/(?:FACEIT\s*(?:LVL|Level)?|LVL)[^0-9]{0,10}(10|[1-9])\b/i);
+    if (fl) { var fv = parseInt(fl[1], 10); if (fv >= 1 && fv <= 10) out.faceitLevel = fv; }
+    var fe = txt.match(/\bELO[^0-9]{0,12}(\d{3,4})\b/i);
+    if (fe) { var ev = parseInt(fe[1], 10); if (ev >= 300 && ev <= 5500) out.faceitElo = ev; }
+    var kd = txt.match(/K\s*\/\s*D[^0-9]{0,12}(\d\.\d{1,2})/i);
+    if (kd) { var kv = parseFloat(kd[1]); if (kv >= 0.2 && kv <= 4.0) out.kd = kv; }
+    var wr = txt.match(/(?:Win\s*Rate|WR)[^0-9]{0,12}(\d{1,3}(?:\.\d)?)\s*%/i);
+    if (wr) { var wv = parseFloat(wr[1]); if (wv >= 1 && wv <= 100) out.winRate = wv; }
+    var hs = txt.match(/(?:HS|Headshot)[^0-9]{0,14}(\d{1,3}(?:\.\d)?)\s*%/i);
+    if (hs) { var hv = parseFloat(hs[1]); if (hv >= 1 && hv <= 100) out.hsPct = hv; }
+    var hasNoBan = /\b(?:0|no)\s+(?:vac|game|faceit)?\s*bans?\b/i.test(txt);
+    var hasBan = !hasNoBan && /\b(?:VAC\s*BANNED|VAC\s*BAN|GAME\s*BAN|FACEIT\s*BAN(?:NED)?)\b/i.test(txt);
+    if (hasBan) out.banned = true;
+    return JSON.stringify(out);
+  } catch (e) { return '{}'; }
+})();";
+
+                string raw = await webLeetify.CoreWebView2.ExecuteScriptAsync(js);
+                string unescaped = UnescapeWebViewString(raw);
+                if (string.IsNullOrEmpty(unescaped) || unescaped == "{}") return;
+                Dictionary<string, object> ext = jss.DeserializeObject(unescaped) as Dictionary<string, object>;
+                if (ext == null || ext.Count == 0) return;
+
+                bool hasUseful = ext.ContainsKey("name") || ext.ContainsKey("avatar") || ext.ContainsKey("premier") ||
+                                 ext.ContainsKey("faceitLevel") || ext.ContainsKey("faceitElo") || ext.ContainsKey("kd") ||
+                                 ext.ContainsKey("winRate") || ext.ContainsKey("hsPct") || ext.ContainsKey("banned");
+                if (!hasUseful) return;
+
+                ext["source"] = sourceLabel;
+                ext["url"] = curUrl;
+                ext["fetchedAt"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ");
+
+                Dictionary<string, object> merged = null;
+                lock (cacheLock)
+                {
+                    if (profileCache.ContainsKey(sid) && profileCache[sid] is Dictionary<string, object>)
+                        merged = new Dictionary<string, object>((Dictionary<string, object>)profileCache[sid]);
+                    else
+                        merged = new Dictionary<string, object> { { "steam64_id", sid } };
+
+                    Dictionary<string, object> extMap = null;
+                    if (merged.ContainsKey("extSources") && merged["extSources"] is Dictionary<string, object>)
+                        extMap = new Dictionary<string, object>((Dictionary<string, object>)merged["extSources"]);
+                    else
+                        extMap = new Dictionary<string, object>();
+                    extMap[sourceKey] = ext;
+                    merged["extSources"] = extMap;
+
+                    if (string.IsNullOrEmpty(GetStr(merged, "name")) && ext.ContainsKey("name"))
+                        merged["name"] = ext["name"];
+                    if (string.IsNullOrEmpty(GetStr(merged, "avatar")) && ext.ContainsKey("avatar"))
+                        merged["avatar"] = ext["avatar"];
+
+                    Dictionary<string, object> ranks = (merged.ContainsKey("ranks") && merged["ranks"] is Dictionary<string, object>)
+                        ? new Dictionary<string, object>((Dictionary<string, object>)merged["ranks"])
+                        : new Dictionary<string, object>();
+                    if (GetDouble(ranks, "premier", 0) <= 0 && ext.ContainsKey("premier"))
+                        ranks["premier"] = ext["premier"];
+                    if (GetDouble(ranks, "faceit", 0) <= 0 && ext.ContainsKey("faceitLevel"))
+                        ranks["faceit"] = ext["faceitLevel"];
+                    if (GetDouble(ranks, "faceit_elo", 0) <= 0 && ext.ContainsKey("faceitElo"))
+                        ranks["faceit_elo"] = ext["faceitElo"];
+                    if (ranks.Count > 0) merged["ranks"] = ranks;
+
+                    if (GetBool(ext, "banned", false))
+                    {
+                        List<object> bans = new List<object>();
+                        if (merged.ContainsKey("bans") && merged["bans"] is object[])
+                            bans.AddRange((object[])merged["bans"]);
+                        bool already = false;
+                        foreach (object b in bans)
+                        {
+                            Dictionary<string, object> bd = b as Dictionary<string, object>;
+                            if (bd != null && string.Equals(GetStr(bd, "platform"), sourceLabel, StringComparison.OrdinalIgnoreCase))
+                            { already = true; break; }
+                        }
+                        if (!already)
+                        {
+                            bans.Add(new Dictionary<string, object> { { "platform", sourceLabel }, { "ban_type", "Ban" } });
+                            merged["bans"] = bans.ToArray();
+                        }
+                    }
+
+                    merged.Remove("_private");
+                    profileCache[sid] = merged;
+                }
+
+                SaveDiskCaches();
+                PostToDash(new Dictionary<string, object> { { "type", "profileUpdated" }, { "steam64", sid }, { "profile", merged } });
+                PostToDash(new Dictionary<string, object> { { "type", "overallProfileLoaded" }, { "steam64", sid }, { "profile", merged } });
+                SetStatus("✅ 已從 " + sourceLabel + " 匯入玩家補充資訊");
+            }
+            catch { }
+        }
+
         private static string ExtractSteam64FromText(string text)
         {
             if (string.IsNullOrEmpty(text)) return "";
             Match m = Regex.Match(text, @"7656119\d{10}");
-            return m.Success ? m.Value : "";
+            if (m.Success) return m.Value;
+            Match mScope = Regex.Match(text, @"app\.scope\.gg/profile/(\d{5,10})", RegexOptions.IgnoreCase);
+            if (mScope.Success)
+            {
+                long accId;
+                if (long.TryParse(mScope.Groups[1].Value, out accId) && accId > 0)
+                    return (76561197960265728L + accId).ToString();
+            }
+            return "";
         }
 
         private string UnescapeWebViewString(string raw)
