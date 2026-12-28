@@ -30,7 +30,7 @@ namespace LeetifyStatsPC
         private const int DWMWA_CAPTION_COLOR = 35;
         private const int DWMWA_TEXT_COLOR = 36;
 
-        private const string APP_VERSION = "V3";
+        private const string APP_VERSION = "V4";
         private const string GITHUB_REPO_URL = "https://github.com/KaiKai8712/LeetifyStatsPC";
         private const string PUBLIC_API = "https://api-public.cs-prod.leetify.com";
         private const string DEFAULT_API_KEY = "";
@@ -249,7 +249,7 @@ namespace LeetifyStatsPC
 
             http = new HttpClient();
             http.Timeout = TimeSpan.FromSeconds(18);
-            http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "LeetifyStatsPC/3.3");
+            http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "LeetifyStatsPC/4.0");
             jss = new JavaScriptSerializer();
             jss.MaxJsonLength = 64 * 1024 * 1024;
 
