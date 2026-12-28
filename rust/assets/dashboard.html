@@ -1256,6 +1256,312 @@
     box-shadow: 0 4px 14px rgba(var(--accent1-rgb), 0.30);
   }
 
+  /* Bottom-Right Floating CS2 Diagnostic Center Launcher */
+  .diag-fab {
+    position: fixed; right: 14px; bottom: 16px; z-index: 355;
+    width: 76px; min-height: 64px; padding: 8px 6px;
+    border-radius: var(--r-outer) !important;
+    background: var(--surface);
+    border: 1px solid rgba(var(--accent1-rgb), 0.45);
+    color: var(--text-bright);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    cursor: pointer;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(var(--accent1-rgb), 0.16);
+    isolation: isolate; transform: translateZ(0);
+    font-family: var(--sans) !important;
+    font-size: clamp(9.5px, calc(10.5px * var(--text-scale, 1)), 11.5px);
+    font-weight: 800 !important; line-height: 1.15;
+    transition: transform 0.16s ease, background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease, color 0.18s ease;
+  }
+  .diag-fab svg { width: 22px; height: 22px; flex-shrink: 0; color: var(--accent1); transition: color 0.18s ease; }
+  .diag-fab:hover {
+    transform: translateY(-2px);
+    border-color: rgba(var(--accent1-rgb), 0.85);
+    background: var(--surface-2);
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5), 0 0 16px rgba(var(--accent1-rgb), 0.28);
+  }
+  .diag-fab.active {
+    background: var(--accent1) !important;
+    border-color: var(--accent1) !important;
+    color: #ffffff !important;
+    box-shadow: 0 10px 26px rgba(var(--accent1-rgb), 0.42);
+  }
+  .diag-fab.active svg { color: #ffffff !important; }
+  html[data-theme="glass"] .diag-fab {
+    background: var(--surface);
+    border-color: rgba(var(--accent1-rgb), 0.45);
+    backdrop-filter: blur(22px) saturate(165%); -webkit-backdrop-filter: blur(22px) saturate(165%);
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }
+  html[data-theme="glow-glass"] .diag-fab {
+    background: var(--surface);
+    border-color: rgba(var(--accent1-rgb), 0.62);
+    backdrop-filter: blur(24px) saturate(185%); -webkit-backdrop-filter: blur(24px) saturate(185%);
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.5), 0 0 22px rgba(var(--accent1-rgb), 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  }
+  html[data-theme="light"] .diag-fab {
+    background: var(--surface);
+    border-color: rgba(var(--accent1-rgb), 0.4);
+    box-shadow: 0 10px 24px rgba(15, 23, 42, 0.14);
+  }
+  .diag-fab-badge {
+    position: absolute; top: -6px; right: -6px;
+    padding: 2px 6px; min-width: 24px; text-align: center;
+    border-radius: var(--r-sm) !important;
+    font-family: var(--mono) !important; font-size: 9.5px; font-weight: 800; line-height: 1.25;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
+    white-space: nowrap;
+  }
+  .diag-fab-badge.bad {
+    background: var(--down); color: #ffffff;
+    animation: diagPulse 2s ease-in-out infinite;
+  }
+  .diag-fab-badge.good {
+    background: var(--up-bright); color: #06211d;
+  }
+  @keyframes diagPulse {
+    0%, 100% { box-shadow: 0 4px 10px rgba(0,0,0,0.35), 0 0 0 0 rgba(242, 54, 69, 0.55); }
+    50% { box-shadow: 0 4px 10px rgba(0,0,0,0.35), 0 0 0 6px rgba(242, 54, 69, 0); }
+  }
+
+  /* Full-Screen CS2 Competitive Diagnostic Center */
+  .diagnostic-view {
+    display: flex; flex-direction: column; gap: 12px; width: 100%;
+    padding-bottom: 20px;
+  }
+  .diag-topbar {
+    display: flex; justify-content: space-between; align-items: center;
+    flex-wrap: wrap; gap: 8px; padding: 10px 14px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--r-outer);
+  }
+  .diag-body {
+    display: flex; flex-direction: column; gap: 12px; width: 100%;
+  }
+  .diag-hero {
+    display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(260px, 1fr); gap: 14px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-left: 4px solid var(--accent1);
+    border-radius: var(--r-outer); padding: 15px 17px;
+  }
+  .diag-hero.sev-critical { border-left-color: var(--down); }
+  .diag-hero.sev-warning { border-left-color: var(--amber); }
+  .diag-hero.sev-ok { border-left-color: var(--accent1); }
+  .diag-hero.sev-strong { border-left-color: var(--up-bright); }
+  .diag-hero-left { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .diag-eyebrow {
+    font-size: clamp(10px, calc(10.5px * var(--text-scale, 1)), 12px);
+    font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase;
+    color: var(--muted); display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  }
+  .diag-headline {
+    font-size: clamp(17px, calc(19px * var(--text-scale, 1)), 23px);
+    font-weight: 800; color: var(--text-bright); line-height: 1.28;
+  }
+  .diag-summary {
+    font-size: clamp(12px, calc(12.5px * var(--text-scale, 1)), 14.5px);
+    color: var(--text-sub); line-height: 1.55;
+  }
+  .diag-kpi-row {
+    display: flex; flex-wrap: wrap; gap: 7px; margin-top: 2px;
+  }
+  .diag-kpi-chip {
+    background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: var(--r-ctrl); padding: 6px 10px;
+    display: flex; flex-direction: column; gap: 1px; min-width: 82px;
+  }
+  .diag-kpi-lbl { font-size: 9.5px; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+  .diag-kpi-val {
+    font-family: var(--mono); font-variant-numeric: tabular-nums;
+    font-size: clamp(12.5px, calc(14px * var(--num-scale, 1)), 17px);
+    font-weight: 800; color: var(--text-bright);
+  }
+  .diag-top3-box {
+    background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: var(--r-ctrl); padding: 11px 12px;
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .diag-top3-hdr {
+    font-size: 10.5px; font-weight: 800; color: var(--text-sub);
+    text-transform: uppercase; letter-spacing: 0.05em;
+  }
+  .diag-top3-list { display: flex; flex-direction: column; gap: 6px; }
+  .diag-top3-item {
+    display: flex; align-items: flex-start; gap: 8px;
+    padding: 7px 9px; border-radius: var(--r-sm);
+    background: var(--surface); border: 1px solid var(--border);
+  }
+  .diag-rank-num {
+    width: 20px; height: 20px; flex-shrink: 0; border-radius: var(--r-sm);
+    display: inline-flex; align-items: center; justify-content: center;
+    font-family: var(--mono); font-size: 11px; font-weight: 800;
+    background: var(--surface-2); color: var(--text-bright);
+  }
+  .diag-rank-num.r1 { background: rgba(242, 54, 69, 0.22); color: var(--down); border: 1px solid rgba(242, 54, 69, 0.45); }
+  .diag-rank-num.r2 { background: rgba(245, 158, 11, 0.20); color: var(--amber); border: 1px solid rgba(245, 158, 11, 0.42); }
+  .diag-rank-num.r3 { background: rgba(var(--accent1-rgb), 0.18); color: var(--accent1); border: 1px solid rgba(var(--accent1-rgb), 0.4); }
+  .diag-top3-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+  .diag-top3-title { font-size: 12px; font-weight: 800; color: var(--text-bright); display: flex; justify-content: space-between; gap: 6px; align-items: center; }
+  .diag-top3-sub { font-size: 11px; color: var(--text-sub); line-height: 1.35; }
+
+  .diag-grid-2 {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
+  }
+  .diag-card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--r-outer); padding: 13px 15px;
+    display: flex; flex-direction: column; gap: 10px; min-width: 0;
+  }
+  .diag-card-hdr {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+  }
+  .diag-card-title {
+    font-size: clamp(12.5px, calc(13px * var(--text-scale, 1)), 15px);
+    font-weight: 800; color: var(--text-bright); letter-spacing: 0.01em;
+  }
+  .diag-card-sub { font-size: 10.5px; color: var(--muted); font-weight: 600; }
+
+  .diag-sev-pill {
+    display: inline-flex; align-items: center; padding: 2px 7px;
+    border-radius: var(--r-sm); font-size: 9.5px; font-weight: 800;
+    letter-spacing: 0.03em; text-transform: uppercase; white-space: nowrap;
+  }
+  .diag-sev-pill.critical { background: rgba(242, 54, 69, 0.18); color: var(--down); border: 1px solid rgba(242, 54, 69, 0.42); }
+  .diag-sev-pill.warning { background: rgba(245, 158, 11, 0.18); color: var(--amber); border: 1px solid rgba(245, 158, 11, 0.40); }
+  .diag-sev-pill.ok { background: rgba(var(--accent1-rgb), 0.15); color: var(--accent1); border: 1px solid rgba(var(--accent1-rgb), 0.35); }
+  .diag-sev-pill.strong { background: rgba(38, 166, 154, 0.18); color: var(--up-bright); border: 1px solid rgba(38, 166, 154, 0.40); }
+
+  .diag-pillar-list { display: flex; flex-direction: column; gap: 8px; }
+  .diag-pillar-item {
+    background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: var(--r-ctrl); padding: 9px 11px;
+    display: flex; flex-direction: column; gap: 5px;
+  }
+  .diag-pillar-top {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+  }
+  .diag-pillar-name { font-size: 12px; font-weight: 800; color: var(--text-bright); display: flex; align-items: center; gap: 6px; }
+  .diag-pillar-meta {
+    font-family: var(--mono); font-size: 11px; font-weight: 700; color: var(--text-sub);
+    font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: 8px;
+  }
+  .diag-bar-track {
+    width: 100%; height: 6px; border-radius: var(--r-sm);
+    background: rgba(128, 128, 128, 0.18); overflow: hidden;
+  }
+  .diag-bar-fill { height: 100%; border-radius: var(--r-sm); transition: width 0.28s ease; }
+  .diag-bar-fill.critical { background: var(--down); }
+  .diag-bar-fill.warning { background: var(--amber); }
+  .diag-bar-fill.ok { background: var(--accent1); }
+  .diag-bar-fill.strong { background: var(--up-bright); }
+  .diag-pillar-ev { font-size: 11px; color: var(--text-sub); line-height: 1.4; }
+
+  .diag-wl-wrap { width: 100%; overflow-x: auto; }
+  .diag-wl-table {
+    width: 100%; border-collapse: collapse; font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .diag-wl-table th {
+    text-align: right; padding: 6px 8px; font-size: 10px; font-weight: 800;
+    color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em;
+    border-bottom: 1px solid var(--border); white-space: nowrap;
+  }
+  .diag-wl-table th:first-child, .diag-wl-table td:first-child { text-align: left; }
+  .diag-wl-table td {
+    text-align: right; padding: 6px 8px; border-bottom: 1px solid rgba(128, 128, 128, 0.12);
+    font-family: var(--mono); color: var(--text-bright); white-space: nowrap;
+  }
+  .diag-wl-table td:first-child { font-family: var(--sans); font-weight: 700; color: var(--text-sub); }
+  .diag-wl-table tr:last-child td { border-bottom: none; }
+  .diag-wl-table tr.bad-drop td:nth-child(4) { color: var(--down); font-weight: 800; }
+  .diag-wl-table tr.good-delta td:nth-child(4) { color: var(--up-bright); font-weight: 800; }
+
+  .diag-chart-wrap {
+    position: relative; width: 100%; height: 190px; overflow: hidden;
+    border-radius: var(--r-ctrl); background: var(--surface-2); border: 1px solid var(--border);
+  }
+  .diag-chart-wrap canvas { width: 100%; height: 100%; display: block; }
+
+  .diag-map-list { display: flex; flex-direction: column; gap: 6px; }
+  .diag-map-row {
+    display: grid; grid-template-columns: 92px 62px 1fr 78px 92px; align-items: center; gap: 8px;
+    padding: 7px 10px; background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: var(--r-ctrl); font-size: 11.5px; font-variant-numeric: tabular-nums;
+  }
+  .diag-map-name { font-weight: 800; color: var(--text-bright); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .diag-map-rec { font-family: var(--mono); font-size: 11px; color: var(--text-sub); }
+  .diag-map-bar { height: 7px; border-radius: var(--r-sm); background: rgba(242, 54, 69, 0.28); overflow: hidden; }
+  .diag-map-bar > i { display: block; height: 100%; background: var(--up-bright); border-radius: var(--r-sm); }
+  .diag-map-wr { font-family: var(--mono); font-weight: 800; text-align: right; }
+  .diag-map-split { font-family: var(--mono); font-size: 10px; color: var(--muted); text-align: right; white-space: nowrap; }
+
+  .diag-fatigue-grid {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+  }
+  .diag-fat-box {
+    background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: var(--r-ctrl); padding: 9px 10px;
+    display: flex; flex-direction: column; gap: 3px;
+  }
+  .diag-fat-lbl { font-size: 10px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
+  .diag-fat-val { font-family: var(--mono); font-size: 15px; font-weight: 800; color: var(--text-bright); font-variant-numeric: tabular-nums; }
+  .diag-fat-sub { font-size: 10.5px; color: var(--text-sub); font-variant-numeric: tabular-nums; }
+
+  .diag-anatomy-strip {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+  }
+  .diag-plan-grid {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+  }
+  .diag-plan-card {
+    background: var(--surface-2); border: 1px solid var(--border);
+    border-top: 3px solid var(--accent1);
+    border-radius: var(--r-ctrl); padding: 11px 12px;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .diag-plan-card.p1 { border-top-color: var(--down); }
+  .diag-plan-card.p2 { border-top-color: var(--amber); }
+  .diag-plan-hdr { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .diag-plan-title { font-size: 12.5px; font-weight: 800; color: var(--text-bright); }
+  .diag-plan-min {
+    font-family: var(--mono); font-size: 10px; font-weight: 800; padding: 2px 6px;
+    border-radius: var(--r-sm); background: var(--surface); border: 1px solid var(--border); color: var(--text-sub);
+    white-space: nowrap;
+  }
+  .diag-plan-body { font-size: 11.5px; color: var(--text-sub); line-height: 1.5; }
+
+  .diag-loss-list { display: flex; flex-direction: column; gap: 6px; }
+  .diag-loss-row {
+    width: 100%; text-align: left; cursor: pointer;
+    background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: var(--r-ctrl); padding: 8px 11px;
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    color: var(--text-bright); font-family: var(--sans);
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .diag-loss-row:hover { border-color: rgba(var(--accent1-rgb), 0.7); background: var(--surface); }
+  .diag-loss-map { font-weight: 800; min-width: 78px; font-size: 12px; }
+  .diag-loss-score { font-family: var(--mono); font-weight: 800; color: var(--down); min-width: 50px; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .diag-loss-stat { font-family: var(--mono); font-size: 11px; color: var(--text-sub); font-variant-numeric: tabular-nums; }
+  .diag-loss-tags { display: flex; gap: 5px; flex-wrap: wrap; margin-left: auto; }
+  .diag-tag {
+    font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: var(--r-sm);
+    background: rgba(242, 54, 69, 0.15); color: var(--down); border: 1px solid rgba(242, 54, 69, 0.35);
+    white-space: nowrap;
+  }
+  .diag-tag.warn { background: rgba(245, 158, 11, 0.15); color: var(--amber); border-color: rgba(245, 158, 11, 0.35); }
+  .diag-tag.info { background: rgba(var(--accent1-rgb), 0.14); color: var(--accent1); border-color: rgba(var(--accent1-rgb), 0.32); }
+
+  @media (max-width: 1060px) {
+    .diag-hero, .diag-grid-2, .diag-plan-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 720px) {
+    .diag-fatigue-grid, .diag-anatomy-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .diag-map-row { grid-template-columns: 78px 54px 1fr 58px; }
+    .diag-map-split { display: none; }
+  }
+
   /* Customizable Text & Data Size Scaling */
   :root { --text-scale: 1; --num-scale: 1; --smurf-scale: 1; }
   body { font-size: calc(12.5px * var(--text-scale, 1)); }
@@ -2031,6 +2337,36 @@
     <div id="fhTeammatesBox" class="fh-recent-strip"></div>
   </div>
 
+  <!-- VIEW 5: CS2 COMPETITIVE DIAGNOSTIC CENTER -->
+  <div id="diagnosticView" class="diagnostic-view hidden">
+    <div class="diag-topbar">
+      <div class="rv-id">
+        <span class="rv-symbol" data-i18n="diagTitle">CS2 個人競技分析中心</span>
+        <span id="diagScopeBadge" class="rv-exchange">MY ACCOUNT</span>
+        <span id="diagSampleBadge" class="rv-exchange">0 MATCHES</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto;justify-content:flex-end;">
+        <div class="rv-tf-group" id="diagTfGroup">
+          <button type="button" class="rv-tf-btn" data-diag-tf="m10" onclick="setDiagTf('m10')" data-i18n="diagTf10">近 10 場</button>
+          <button type="button" class="rv-tf-btn active" data-diag-tf="m20" onclick="setDiagTf('m20')" data-i18n="diagTf20">近 20 場</button>
+          <button type="button" class="rv-tf-btn" data-diag-tf="m30" onclick="setDiagTf('m30')" data-i18n="diagTf30">近 30 場</button>
+          <button type="button" class="rv-tf-btn" data-diag-tf="all" onclick="setDiagTf('all')" data-i18n="diagTfAll">全部場次</button>
+        </div>
+        <select id="diagRankBenchSel" class="rv-select" style="padding:4px 8px;font-size:11px;min-width:110px;" onchange="onRankBenchChanged(this.value)">
+          <option value="auto" data-i18n="diagAutoRank">自動牌位</option>
+          <option value="lt5k">&lt; 5,000</option>
+          <option value="5k">5,000 - 9,999</option>
+          <option value="10k">10,000 - 14,999</option>
+          <option value="15k">15,000 - 19,999</option>
+          <option value="20k">20,000 - 24,999</option>
+          <option value="25k">25,000+</option>
+        </select>
+        <button type="button" class="btn btn-sec" onclick="switchMainView('match')" data-i18n="backToMatch">返回對局</button>
+      </div>
+    </div>
+    <div id="diagBody" class="diag-body"></div>
+  </div>
+
   <div class="footer" id="lastUpdated">Leetify Terminal · Auto-Sync 3m</div>
 </div>
 
@@ -2361,7 +2697,9 @@
       btnInspect: "查詢", btnAddFriendShort: "＋好友", btnLookupOnly: "僅查詢玩家", btnAddFriendFull: "＋ 加入我的好友",
       fhTitle: "好友管理中心", fhFilterPh: "篩選好友名稱 / ID / 標籤...",
       fhSavedHdr: "★ 我的好友（僅顯示手動加入）", fhRecentHdr: "🕒 最近查詢紀錄（不會自動加好友）",
-      btnClearRecent: "清除紀錄", fhTeammatesHdr: "👥 近期常排隊友推薦", fhTeammatesSub: "點擊 ☆ 可手動加為好友"
+      btnClearRecent: "清除紀錄", fhTeammatesHdr: "👥 近期常排隊友推薦", fhTeammatesSub: "點擊 ☆ 可手動加為好友",
+      diagFabLbl: "診斷中心", diagTitle: "CS2 個人競技分析中心",
+      diagTf10: "近 10 場", diagTf20: "近 20 場", diagTf30: "近 30 場", diagTfAll: "全部場次", diagAutoRank: "自動牌位"
     },
     en: {
       myRecords: "My Records", backToMatch: "Back to Match", friends: "Friends", refresh: "Sync", settings: "Settings",
@@ -2392,7 +2730,9 @@
       btnInspect: "Inspect", btnAddFriendShort: "+ Friend", btnLookupOnly: "Inspect Only", btnAddFriendFull: "+ Add to Friends",
       fhTitle: "Friends Hub", fhFilterPh: "Filter by name, ID, or tag...",
       fhSavedHdr: "My Friends (Manually Added Only)", fhRecentHdr: "Recent Lookups (Never Auto-Added)",
-      btnClearRecent: "Clear History", fhTeammatesHdr: "Suggested Recent Teammates", fhTeammatesSub: "Click star to add as friend"
+      btnClearRecent: "Clear History", fhTeammatesHdr: "Suggested Recent Teammates", fhTeammatesSub: "Click star to add as friend",
+      diagFabLbl: "Coach", diagTitle: "CS2 Competitive Diagnostic Center",
+      diagTf10: "Last 10M", diagTf20: "Last 20M", diagTf30: "Last 30M", diagTfAll: "All Time", diagAutoRank: "Auto Rank"
     }
   };
 
@@ -2409,7 +2749,7 @@
     expandedPlayerCards: {}, lastMyView: "match",
     lastMatchRoster: [], recordsLoading: false,
     autoSync: true, syncIntervalMin: 3, autoUpdate: false, updateHasNew: false, updateLatestTag: "", updatePromptedTag: "", splitMode: 1, activeView: "match",
-    recordsMode: "match", recordsTf: "m25", chartMetric: "rating", chartType: "line", chartShowMA: true, chartHoverIdx: -1,
+    recordsMode: "match", recordsTf: "m25", diagTf: "m20", chartMetric: "rating", chartType: "line", chartShowMA: true, chartHoverIdx: -1,
     splash: { mode: "bw", url: "", fileName: "", duration: 2200 },
     gifResults: [], gifFetchedOnce: false, gifSearchedOnce: false
   };
@@ -2960,6 +3300,7 @@
     if (state.matches.length) {
       renderCurrentMatch();
       if (state.activeView === "records") renderRecordsView();
+      if (state.activeView === "diagnostic") renderDiagnosticView();
     }
     if (state.activeView === "profile" && state.overallTargetSid && state.profiles[state.overallTargetSid]) {
       renderOverallModalContent({ steam64: state.overallTargetSid, profile: state.profiles[state.overallTargetSid] });
@@ -2998,6 +3339,7 @@
     const bSelf = document.getElementById("rvBtnSelf");
     if (bSelf) bSelf.textContent = dict.myRecords;
     if (typeof syncSideNavLabels === "function") syncSideNavLabels();
+    if (typeof updateDiagFabStatus === "function") updateDiagFabStatus();
     if (typeof updateFriendBanner === "function") updateFriendBanner();
     if (typeof updateSharedNoticeBar === "function") updateSharedNoticeBar();
     if (typeof renderFriendsList === "function") renderFriendsList();
@@ -3996,7 +4338,7 @@
   }
   function switchInspectorTab(tab) {
     if (!state.inspector.active) return;
-    const t = (tab === "match" || tab === "records") ? tab : "profile";
+    const t = (tab === "match" || tab === "records" || tab === "diagnostic") ? tab : "profile";
     state.inspector.subTab = t;
     renderInspectorHeader();
     const emptyBox = document.getElementById("inspectorEmptyBox");
@@ -4025,12 +4367,14 @@
     const rv = document.getElementById("recordsView");
     const pv = document.getElementById("profileView");
     const fv = document.getElementById("friendsView");
+    const dv = document.getElementById("diagnosticView");
     if (fv) fv.classList.add("hidden");
     if (showEmpty) {
       if (hud) hud.classList.add("hidden");
       if (mv) mv.classList.add("hidden");
       if (rv) rv.classList.add("hidden");
       if (pv) pv.classList.add("hidden");
+      if (dv) dv.classList.add("hidden");
       return;
     }
     state.activeView = t;
@@ -4038,6 +4382,7 @@
     if (mv) mv.classList.toggle("hidden", t !== "match");
     if (rv) rv.classList.toggle("hidden", t !== "records");
     if (pv) pv.classList.toggle("hidden", t !== "profile");
+    if (dv) dv.classList.toggle("hidden", t !== "diagnostic");
     if (t === "match") {
       renderInspectorMatchLedger();
       populateMatchSelect();
@@ -4052,6 +4397,9 @@
       applyLanguageUI();
       if (state.matches.length) renderRecordsView();
       requestAnimationFrame(() => drawTvChart());
+    } else if (t === "diagnostic") {
+      applyLanguageUI();
+      renderDiagnosticView();
     }
     if (typeof syncSideNavActive === "function") syncSideNavActive();
   }
@@ -4100,6 +4448,8 @@
       renderRecordsView();
     } else if (go === "friends") {
       renderFriendsHub();
+    } else if (go === "diagnostic") {
+      renderDiagnosticView();
     }
   }
   function refreshInspector() {
@@ -4498,7 +4848,7 @@
     }
   }
   function switchMainView(viewName) {
-    const v = (viewName === "profile" || viewName === "records" || viewName === "friends") ? viewName : "match";
+    const v = (viewName === "profile" || viewName === "records" || viewName === "friends" || viewName === "diagnostic") ? viewName : "match";
     state.activeView = v;
     if (!(state.inspector && state.inspector.active) && v !== "friends") state.lastMyView = v;
     const hud = document.getElementById("matchHudRow");
@@ -4506,6 +4856,7 @@
     const rv = document.getElementById("recordsView");
     const pv = document.getElementById("profileView");
     const fv = document.getElementById("friendsView");
+    const dv = document.getElementById("diagnosticView");
     const eb = document.getElementById("inspectorEmptyBox");
     if (eb && !(state.inspector && state.inspector.active)) eb.classList.add("hidden");
     if (hud) hud.classList.toggle("hidden", v !== "match");
@@ -4513,7 +4864,9 @@
     if (rv) rv.classList.toggle("hidden", v !== "records");
     if (pv) pv.classList.toggle("hidden", v !== "profile");
     if (fv) fv.classList.toggle("hidden", v !== "friends");
+    if (dv) dv.classList.toggle("hidden", v !== "diagnostic");
     if (v === "friends") renderFriendsHub();
+    if (v === "diagnostic") renderDiagnosticView();
     if (typeof syncSideNavActive === "function") syncSideNavActive();
   }
 
@@ -6284,6 +6637,7 @@
             if (wm) wm.textContent = state.lang === "en" ? "No player records available" : "查無可顯示的玩家紀錄";
           }
         }
+        if (state.activeView === "diagnostic") renderDiagnosticView();
       }
       const eb = document.getElementById("errorBox");
       const rawTxt = msg.text || (state.lang === "en" ? "Load failed" : "讀取失敗");
@@ -6323,12 +6677,15 @@
         if (relevant && state.matches.length) {
           renderCurrentMatch();
           if (state.activeView === "records") renderRecordsView();
+          if (state.activeView === "diagnostic") renderDiagnosticView();
+          if (typeof updateDiagFabStatus === "function") updateDiagFabStatus();
         }
       }
     } else if (msg.type === "matchHistoryAUUpdated") {
       if (msg.matchHistoryAU && typeof msg.matchHistoryAU === "object") {
         state.matchHistoryAU = Object.assign({}, state.matchHistoryAU, msg.matchHistoryAU);
         if (state.activeView === "records" && state.matches.length) renderRecordsView();
+        if (state.activeView === "diagnostic" && state.matches.length) renderDiagnosticView();
       }
     } else if (msg.type === "scrapeStatus") {
       const lu = document.getElementById("lastUpdated");
@@ -6480,6 +6837,7 @@
       syncActiveContext();
       renderInspectorHeader();
       updateSharedNoticeBar();
+      if (typeof updateDiagFabStatus === "function") updateDiagFabStatus();
       switchInspectorTab(state.inspector.subTab || "profile");
     } else if (msg.type === "dataLoaded") {
       state.recordsLoading = false;
@@ -6509,8 +6867,10 @@
         populateMatchSelect();
         renderCurrentMatch();
         if (state.activeView === "records") renderRecordsView();
+        if (state.activeView === "diagnostic") renderDiagnosticView();
         if (state.activeView === "profile") updateFriendBanner();
       }
+      if (typeof updateDiagFabStatus === "function") updateDiagFabStatus();
       document.getElementById("lastUpdated").textContent = "SYNC " + new Date().toLocaleTimeString("en-GB", { hour12: false }) + " · AUTO " + (state.syncIntervalMin || 3) + "M · OFFICIAL /v3/profile A/U";
     }
   }
@@ -7479,7 +7839,12 @@
   }
   function onRankBenchChanged(val) {
     state.rankBenchKey = val || "auto";
+    const s1 = document.getElementById("rvRankBenchSelect");
+    const s2 = document.getElementById("diagRankBenchSel");
+    if (s1 && s1.value !== state.rankBenchKey) s1.value = state.rankBenchKey;
+    if (s2 && s2.value !== state.rankBenchKey) s2.value = state.rankBenchKey;
     renderRecordsView();
+    if (state.activeView === "diagnostic") renderDiagnosticView();
   }
   function drawSkillRadar(canvasId, userPts, benchPts, labels) {
     const canvas = document.getElementById(canvasId);
@@ -7584,6 +7949,18 @@
         const histAU = lookupHistoryAU(m, dt, map, me.kills, me.deaths, me.rating);
         let realAim = me.hasOfficialAim ? me.matchAim : (histAU ? normOfficialAU(getNum(histAU, ["aim"], null)) : null);
         let realUtil = me.hasOfficialUtil ? me.matchUtil : (histAU ? normOfficialAU(getNum(histAU, ["utility","util"], null)) : null);
+        const allies = parsed.filter(p => p.team === me.team);
+        const otherAllies = allies.filter(p => p.sid !== me.sid);
+        const enemies = parsed.filter(p => p.team !== me.team);
+        const allyAvgRating = otherAllies.length ? otherAllies.reduce((a, p) => a + p.rating, 0) / otherAllies.length : null;
+        const allyAvgAdr = otherAllies.length ? otherAllies.reduce((a, p) => a + p.adr, 0) / otherAllies.length : null;
+        const enemyAvgAdr = enemies.length ? enemies.reduce((a, p) => a + p.adr, 0) / enemies.length : null;
+        let myRankInTeam = null;
+        if (allies.length >= 2) {
+          const sortedAllies = allies.slice().sort((a, b) => b.rating - a.rating);
+          const posIdx = sortedAllies.findIndex(p => p.sid === me.sid);
+          if (posIdx >= 0) myRankInTeam = posIdx + 1;
+        }
         rows.push({
           origIdx, date: dt, ts: dt ? dt.getTime() : (Date.now() - origIdx * 3600 * 1000),
           map, res, mySc, enSc, score: `${mySc}:${enSc}`,
@@ -7593,7 +7970,11 @@
           aim: realAim, util: realUtil,
           preaim: me.preaim, reactMs: me.reactMs, accSpot: me.accSpot, sprayAcc: me.sprayAcc,
           csGood: me.csGood, survPct: me.survPct, fHitFoe: me.fHitFoe, fThrown: me.fThrown,
-          tradeSucc: me.tradeSucc, tradeAtt: me.tradeAtt, tradeOpp: me.tradeOpp
+          heDmg: me.heDmg || 0, uDeath: me.uDeath || 0,
+          multi2k: me.multi2k || 0, multi3k: me.multi3k || 0, multi4k: me.multi4k || 0, multi5k: me.multi5k || 0,
+          tradeSucc: me.tradeSucc, tradeAtt: me.tradeAtt, tradeOpp: me.tradeOpp,
+          allyAvgRating, allyAvgAdr, enemyAvgAdr, myRankInTeam,
+          isCloseGame: Math.abs(mySc - enSc) <= 3
         });
       } else {
         let mySc = 0, enSc = 0;
@@ -7615,7 +7996,11 @@
           kills: k, deaths: d, assists: a, kd,
           adr: Math.round(getNum(m, ["adr","dpr"], 0)), hsPct: Math.round(getNum(m, ["hs_pct","hsPct"], 0)),
           accHead: 0, accAll: 0, rating: rat, tRating: null, ctRating: null, aim: realAim, util: realUtil,
-          preaim: 0, reactMs: 0, accSpot: 0, sprayAcc: 0, csGood: 0, survPct: 0, fHitFoe: 0, fThrown: 0, tradeSucc: 0, tradeAtt: 0, tradeOpp: 0
+          preaim: 0, reactMs: 0, accSpot: 0, sprayAcc: 0, csGood: 0, survPct: 0, fHitFoe: 0, fThrown: 0,
+          heDmg: 0, uDeath: 0, multi2k: 0, multi3k: 0, multi4k: 0, multi5k: 0,
+          tradeSucc: 0, tradeAtt: 0, tradeOpp: 0,
+          allyAvgRating: null, allyAvgAdr: null, enemyAvgAdr: null, myRankInTeam: null,
+          isCloseGame: Math.abs(mySc - enSc) <= 3
         });
       }
     });
@@ -7910,6 +8295,838 @@
     if (state.lang === "en") translateDomToEnglish(document.getElementById("recordsView"));
   }
 
+  /* ================= CS2 COMPETITIVE DIAGNOSTIC CENTER ================= */
+  let currentDiagChartRows = [];
+
+  function openDiagnosticCenter(ev) {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    const fp = document.getElementById("friendsPopover");
+    if (fp) fp.classList.add("hidden");
+    if (typeof closeSettingsModal === "function") closeSettingsModal();
+    if (state.activeView === "diagnostic") {
+      if (state.inspector && state.inspector.active) switchInspectorTab("profile");
+      else switchMainView("match");
+      return;
+    }
+    if (state.inspector && state.inspector.active) {
+      switchInspectorTab("diagnostic");
+    } else {
+      switchMainView("diagnostic");
+    }
+    if (typeof syncSideNavActive === "function") syncSideNavActive();
+  }
+
+  function setDiagTf(tf) {
+    state.diagTf = (tf === "m10" || tf === "m20" || tf === "m30" || tf === "all") ? tf : "m20";
+    renderDiagnosticView();
+  }
+
+  function jumpDiagMatch(origIdx) {
+    const sel = document.getElementById("matchSelect");
+    if (sel) sel.value = String(origIdx);
+    state.currentMatchIndex = origIdx;
+    updateMatchPickerButton();
+    if (state.inspector && state.inspector.active) {
+      switchInspectorTab("match");
+    } else {
+      switchMainView("match");
+      if (state.matches.length) renderCurrentMatch();
+    }
+    postToHost({ action: "loadMatchDetails", matchIndex: origIdx, isFriend: Boolean(state.viewingFriendSteam64) });
+  }
+
+  function updateDiagFabStatus() {
+    const btn = document.getElementById("diagFabBtn");
+    const badge = document.getElementById("diagFabBadge");
+    const lbl = document.getElementById("diagFabLbl");
+    const en = state.lang === "en";
+    if (lbl) lbl.textContent = en ? "Coach" : "診斷中心";
+    if (btn) {
+      btn.title = en ? "CS2 Competitive Diagnostic Center" : "CS2 個人競技分析中心";
+      const dv = document.getElementById("diagnosticView");
+      btn.classList.toggle("active", Boolean(dv && !dv.classList.contains("hidden")));
+    }
+    if (!badge) return;
+    const rows = (typeof extractMyRecords === "function") ? extractMyRecords() : [];
+    const decided = rows.filter(r => r.res === "W" || r.res === "L");
+    let lossStreak = 0;
+    for (let i = 0; i < decided.length; i++) {
+      if (decided[i].res === "L") lossStreak++;
+      else break;
+    }
+    const last10 = decided.slice(0, 10);
+    const w10 = last10.filter(r => r.res === "W").length;
+    const wr10 = last10.length ? Math.round((w10 / last10.length) * 100) : 50;
+    badge.classList.remove("bad", "good", "hidden");
+    if (lossStreak >= 2) {
+      badge.textContent = "-" + lossStreak + "L";
+      badge.classList.add("bad");
+    } else if (last10.length >= 4 && wr10 < 45) {
+      badge.textContent = wr10 + "%";
+      badge.classList.add("bad");
+    } else if (last10.length >= 4 && wr10 >= 58) {
+      badge.textContent = wr10 + "%";
+      badge.classList.add("good");
+    } else {
+      badge.classList.add("hidden");
+    }
+  }
+
+  function diagAvgPos(arr, fn) {
+    let sum = 0, cnt = 0;
+    for (let i = 0; i < arr.length; i++) {
+      const v = fn(arr[i]);
+      if (typeof v === "number" && !isNaN(v) && v > 0) { sum += v; cnt++; }
+    }
+    return cnt ? (sum / cnt) : null;
+  }
+  function diagAvgNum(arr, fn) {
+    let sum = 0, cnt = 0;
+    for (let i = 0; i < arr.length; i++) {
+      const v = fn(arr[i]);
+      if (typeof v === "number" && !isNaN(v)) { sum += v; cnt++; }
+    }
+    return cnt ? (sum / cnt) : null;
+  }
+  function diagClamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function diagStatusFromScore(s) {
+    if (s < 46) return "critical";
+    if (s < 64) return "warning";
+    if (s < 80) return "ok";
+    return "strong";
+  }
+  function diagStatusLabel(st, en) {
+    if (st === "critical") return en ? "CRITICAL" : "嚴重短板";
+    if (st === "warning") return en ? "NEEDS WORK" : "待加強";
+    if (st === "strong") return en ? "STRENGTH" : "穩定優勢";
+    return en ? "SOLID" : "尚可";
+  }
+  function diagFmtSigned(v, dec) {
+    if (v === null || v === undefined || isNaN(v)) return "--";
+    const d = dec !== undefined ? dec : 2;
+    return (v >= 0 ? "+" : "") + v.toFixed(d);
+  }
+
+  function computeDiagnosticReport(rows, bench, prof) {
+    const n = rows.length;
+    if (n < 3) return { lowData: true, count: n };
+
+    const wins = rows.filter(r => r.res === "W");
+    const losses = rows.filter(r => r.res === "L");
+    const ties = rows.filter(r => r.res === "T");
+    const decided = wins.length + losses.length;
+    const wr = decided ? Math.round((wins.length / decided) * 100) : 0;
+
+    let streakType = "", streakCount = 0;
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].res === "W" || rows[i].res === "L") {
+        if (!streakType) { streakType = rows[i].res; streakCount = 1; }
+        else if (rows[i].res === streakType) streakCount++;
+        else break;
+      }
+    }
+
+    const avgRating = diagAvgNum(rows, r => r.rating) || 0;
+    const avgAdr = diagAvgPos(rows, r => r.adr) || 0;
+    const avgKd = diagAvgNum(rows, r => r.kd) || 0;
+    const avgHs = diagAvgPos(rows, r => r.hsPct) || 0;
+    const avgT = diagAvgNum(rows, r => r.tRating);
+    const avgCT = diagAvgNum(rows, r => r.ctRating);
+    const avgPreaim = diagAvgPos(rows, r => r.preaim);
+    const avgTtd = diagAvgPos(rows, r => r.reactMs);
+    const avgCs = diagAvgPos(rows, r => r.csGood);
+    const avgSpot = diagAvgPos(rows, r => r.accSpot);
+    const avgHead = diagAvgPos(rows, r => r.accHead);
+    const avgSpray = diagAvgPos(rows, r => r.sprayAcc);
+    const avgSurv = diagAvgPos(rows, r => r.survPct);
+    const avgUtil = diagAvgPos(rows, r => r.util);
+    const avgHe = diagAvgPos(rows, r => r.heDmg);
+    const avgUDeath = diagAvgPos(rows, r => r.uDeath);
+    const avgAssists = diagAvgNum(rows, r => r.assists) || 0;
+
+    const tradeSumSucc = rows.reduce((a, r) => a + (r.tradeSucc || 0), 0);
+    const tradeSumAtt = rows.reduce((a, r) => a + (r.tradeAtt || 0), 0);
+    const tradePct = tradeSumAtt > 0 ? (tradeSumSucc / tradeSumAtt) * 100 : null;
+
+    const fHitSum = rows.reduce((a, r) => a + (r.fHitFoe || 0), 0);
+    const fThrSum = rows.reduce((a, r) => a + (r.fThrown || 0), 0);
+    const flashPer = fThrSum > 0 ? (fHitSum / fThrSum) : null;
+
+    // Win vs Loss metrics
+    const wRate = diagAvgNum(wins, r => r.rating), lRate = diagAvgNum(losses, r => r.rating);
+    const wT = diagAvgNum(wins, r => r.tRating), lT = diagAvgNum(losses, r => r.tRating);
+    const wCT = diagAvgNum(wins, r => r.ctRating), lCT = diagAvgNum(losses, r => r.ctRating);
+    const wAdr = diagAvgPos(wins, r => r.adr), lAdr = diagAvgPos(losses, r => r.adr);
+    const wKd = diagAvgNum(wins, r => r.kd), lKd = diagAvgNum(losses, r => r.kd);
+    const wPre = diagAvgPos(wins, r => r.preaim), lPre = diagAvgPos(losses, r => r.preaim);
+    const wTtd = diagAvgPos(wins, r => r.reactMs), lTtd = diagAvgPos(losses, r => r.reactMs);
+    const wCs = diagAvgPos(wins, r => r.csGood), lCs = diagAvgPos(losses, r => r.csGood);
+    const wSpot = diagAvgPos(wins, r => r.accSpot), lSpot = diagAvgPos(losses, r => r.accSpot);
+    const wUDeath = diagAvgPos(wins, r => r.uDeath), lUDeath = diagAvgPos(losses, r => r.uDeath);
+    const wTrA = wins.reduce((a, r) => a + (r.tradeAtt || 0), 0), wTrS = wins.reduce((a, r) => a + (r.tradeSucc || 0), 0);
+    const lTrA = losses.reduce((a, r) => a + (r.tradeAtt || 0), 0), lTrS = losses.reduce((a, r) => a + (r.tradeSucc || 0), 0);
+    const wTrade = wTrA > 0 ? (wTrS / wTrA) * 100 : null;
+    const lTrade = lTrA > 0 ? (lTrS / lTrA) * 100 : null;
+
+    // Loss Anatomy
+    const closeLosses = losses.filter(r => r.isCloseGame).length;
+    const carryLosses = losses.filter(r =>
+      r.rating >= 0.3 &&
+      ((r.allyAvgRating !== null && r.allyAvgRating <= -0.5) ||
+       (r.enemyAvgAdr !== null && r.allyAvgAdr !== null && r.enemyAvgAdr - r.allyAvgAdr >= 10))
+    ).length;
+    const underperformLosses = losses.filter(r => r.rating <= -1.0).length;
+    const underperformLossPct = losses.length ? (underperformLosses / losses.length) * 100 : 0;
+    const closeLossPct = losses.length ? (closeLosses / losses.length) * 100 : 0;
+
+    // Recent 5M vs Earlier trend
+    const rec5 = rows.slice(0, Math.min(5, rows.length));
+    const earlier = rows.slice(5);
+    const rec5Rat = diagAvgNum(rec5, r => r.rating) || 0;
+    const earlRat = earlier.length >= 2 ? (diagAvgNum(earlier, r => r.rating) || 0) : avgRating;
+    const trendDrop = rec5Rat - earlRat;
+
+    // Session Fatigue & Post-Loss Tilt Detection (chronological)
+    const chrono = rows.slice().sort((a, b) => a.ts - b.ts);
+    const sessBuckets = { g12: [], g34: [], g5p: [] };
+    const tiltGames = [], freshGames = [];
+    const GAP_MS = 90 * 60 * 1000;
+    let gameInSess = 0;
+    let prevRow = null;
+    chrono.forEach(r => {
+      if (!prevRow || (r.ts - prevRow.ts) > GAP_MS) {
+        gameInSess = 1;
+        freshGames.push(r);
+      } else {
+        gameInSess++;
+        if (prevRow.res === "L") tiltGames.push(r);
+        else freshGames.push(r);
+      }
+      r._sessGameIdx = gameInSess;
+      if (gameInSess <= 2) sessBuckets.g12.push(r);
+      else if (gameInSess <= 4) sessBuckets.g34.push(r);
+      else sessBuckets.g5p.push(r);
+      prevRow = r;
+    });
+    const bucketStat = (arr) => {
+      const dec = arr.filter(x => x.res === "W" || x.res === "L");
+      return {
+        n: arr.length,
+        wr: dec.length ? Math.round((dec.filter(x => x.res === "W").length / dec.length) * 100) : null,
+        rat: diagAvgNum(arr, x => x.rating)
+      };
+    };
+    const b12 = bucketStat(sessBuckets.g12);
+    const b34 = bucketStat(sessBuckets.g34);
+    const b5p = bucketStat(sessBuckets.g5p);
+    const tiltStat = bucketStat(tiltGames);
+    const freshStat = bucketStat(freshGames);
+    const fatigueDrop = (b12.rat !== null && (b34.rat !== null || b5p.rat !== null))
+      ? ((b5p.n >= 2 && b5p.rat !== null ? b5p.rat : b34.rat) - b12.rat) : 0;
+    const tiltDrop = (tiltStat.n >= 2 && freshStat.n >= 2 && tiltStat.rat !== null && freshStat.rat !== null)
+      ? (tiltStat.rat - freshStat.rat) : 0;
+
+    // 6 Technical Pillars
+    const pillars = [];
+
+    // 1. Aim & Mechanics
+    const aimParts = [];
+    if (avgPreaim !== null) aimParts.push(diagClamp(72 + (bench.preaim - avgPreaim) * 9, 10, 100));
+    if (avgTtd !== null) aimParts.push(diagClamp(72 + (bench.ttd - avgTtd) * 0.22, 10, 100));
+    if (avgCs !== null) aimParts.push(diagClamp(72 + (avgCs - bench.csGood) * 1.9, 10, 100));
+    if (avgSpot !== null) aimParts.push(diagClamp(72 + (avgSpot - bench.accSpot) * 2.4, 10, 100));
+    if (avgHead !== null) aimParts.push(diagClamp(72 + (avgHead - bench.accHead) * 2.8, 10, 100));
+    if (avgSpray !== null) aimParts.push(diagClamp(72 + (avgSpray - bench.sprayAcc) * 2.2, 10, 100));
+    let aimScore = aimParts.length ? Math.round(aimParts.reduce((a, b) => a + b, 0) / aimParts.length) : 65;
+    const csDrop = (wCs !== null && lCs !== null) ? (lCs - wCs) : 0;
+    const preWorse = (wPre !== null && lPre !== null) ? (lPre - wPre) : 0;
+    const ttdWorse = (wTtd !== null && lTtd !== null) ? (lTtd - wTtd) : 0;
+    let aimCollapse = 0;
+    if (csDrop <= -5) aimCollapse += 10;
+    if (preWorse >= 1.0) aimCollapse += 8;
+    if (ttdWorse >= 40) aimCollapse += 8;
+    aimScore = Math.round(diagClamp(aimScore - aimCollapse * 0.65, 8, 99));
+    const aimSt = diagStatusFromScore(aimScore);
+    const aimSev = Math.round(diagClamp((100 - aimScore) + aimCollapse * 0.8 + (avgPreaim !== null && avgPreaim > bench.preaim + 1.2 ? 10 : 0), 0, 100));
+    pillars.push({
+      id: "aim",
+      titleZh: "槍法與急停基礎", titleEn: "Aim & Mechanics",
+      score: aimScore, severity: aimSev, status: aimSt,
+      mainValStr: avgPreaim !== null ? `${avgPreaim.toFixed(1)}° / ${avgCs !== null ? Math.round(avgCs) + "%" : "--"}` : (avgCs !== null ? `${Math.round(avgCs)}% CS` : "--"),
+      benchStr: `${bench.preaim.toFixed(1)}° / ${bench.csGood}%`,
+      wlDeltaStr: csDrop !== 0 ? `CS ${diagFmtSigned(csDrop, 0)}%` : (ttdWorse !== 0 ? `TTD ${diagFmtSigned(ttdWorse, 0)}ms` : "--"),
+      evidenceZh: `預瞄 ${avgPreaim !== null ? avgPreaim.toFixed(1) + "°" : "--"}（均標 ${bench.preaim.toFixed(1)}°）· 急停 ${avgCs !== null ? Math.round(avgCs) + "%" : "--"}（均標 ${bench.csGood}%）· 反應 ${avgTtd !== null ? Math.round(avgTtd) + "ms" : "--"}${csDrop <= -5 ? ` · 敗場急停掉 ${Math.abs(Math.round(csDrop))}%` : ""}`,
+      evidenceEn: `Preaim ${avgPreaim !== null ? avgPreaim.toFixed(1) + "°" : "--"} (avg ${bench.preaim.toFixed(1)}°) · CS ${avgCs !== null ? Math.round(avgCs) + "%" : "--"} (avg ${bench.csGood}%) · TTD ${avgTtd !== null ? Math.round(avgTtd) + "ms" : "--"}${csDrop <= -5 ? ` · CS drops ${Math.abs(Math.round(csDrop))}% in losses` : ""}`,
+      drillTitleZh: "急停與預瞄校準訓練", drillTitleEn: "Counter-Strafe & Preaim Routine",
+      drillBodyZh: avgPreaim !== null && avgPreaim > bench.preaim + 0.8
+        ? `先用 Yprac / Refrag 練習常用地圖（優先練掉分地圖）的 Prefire 預瞄點位，把準星保持在爆頭線與牆角 1 個身位；接著打 5 分鐘 DM 只練 A/D 急停點射 2 發。`
+        : `進場前做 10 分鐘 Aim Botz / DM，專注移動後「按反向鍵完全停穩再開槍」，敗場時先放慢半拍確認急停再壓槍，避免慌張走射。`,
+      drillBodyEn: avgPreaim !== null && avgPreaim > bench.preaim + 0.8
+        ? `Run Yprac / Refrag Prefire angles on your weakest map first, holding head-level crosshair placement close to corners. Follow with 5 min DM focusing strictly on A/D counter-strafe 2-bullet bursts.`
+        : `Warm up 10 min in Aim Botz / DM focusing on coming to a complete stop before shooting. When behind in matches, slow down by a beat instead of panic-spraying while moving.`,
+      drillMinutes: "15m"
+    });
+
+    // 2. Firepower & Impact
+    const fpParts = [
+      diagClamp(70 + avgRating * 8.5, 10, 100),
+      diagClamp(72 + (avgAdr - bench.adr) * 1.4, 10, 100),
+      diagClamp(72 + (avgKd - bench.kd) * 60, 10, 100)
+    ];
+    let fpScore = Math.round(fpParts.reduce((a, b) => a + b, 0) / fpParts.length);
+    const adrDrop = (wAdr !== null && lAdr !== null) ? (lAdr - wAdr) : 0;
+    const ratDrop = (wRate !== null && lRate !== null) ? (lRate - wRate) : 0;
+    const fpPen = (underperformLossPct >= 45 ? 10 : 0) + (adrDrop <= -18 ? 7 : 0);
+    fpScore = Math.round(diagClamp(fpScore - fpPen * 0.5, 8, 99));
+    const fpSt = diagStatusFromScore(fpScore);
+    const fpSev = Math.round(diagClamp((100 - fpScore) + fpPen * 0.9 + (trendDrop <= -1.2 ? 8 : 0), 0, 100));
+    pillars.push({
+      id: "firepower",
+      titleZh: "對槍輸出與影響力", titleEn: "Firepower & Impact",
+      score: fpScore, severity: fpSev, status: fpSt,
+      mainValStr: `ADR ${Math.round(avgAdr)} · KD ${avgKd.toFixed(2)}`,
+      benchStr: `ADR ${bench.adr} · KD ${bench.kd.toFixed(2)}`,
+      wlDeltaStr: ratDrop !== 0 ? `R ${diagFmtSigned(ratDrop, 2)}` : "--",
+      evidenceZh: `場均 Rating ${diagFmtSigned(avgRating, 2)} · ADR ${Math.round(avgAdr)}（均標 ${bench.adr}）· 敗場中有 ${Math.round(underperformLossPct)}% 個人表現明顯低迷（Rating ≤ -1.0）`,
+      evidenceEn: `Avg Rating ${diagFmtSigned(avgRating, 2)} · ADR ${Math.round(avgAdr)} (avg ${bench.adr}) · ${Math.round(underperformLossPct)}% of losses had low personal impact (Rating <= -1.0)`,
+      drillTitleZh: "優勢對槍與殘局輸出節奏", drillTitleEn: "High-Impact Duel Selection",
+      drillBodyZh: `這段時間敗場輸出掉幅明顯（${diagFmtSigned(adrDrop, 0)} ADR）。開局盡量打有退路的架槍位或跟隨隊友形成 2v1 交叉火力，減少孤身乾拉長距離低勝率對槍；經濟不足時改打近點伏擊換傷害。`,
+      drillBodyEn: `Your ADR drops ${diagFmtSigned(adrDrop, 0)} in losses. Favor positions with fallback cover or double-peek with a teammate to create 2v1 crossfires. Avoid solo dry-peeks at long range and play close angles on force buys.`,
+      drillMinutes: "10m"
+    });
+
+    // 3. T vs CT Side Balance
+    const tVal = avgT !== null ? avgT : 0;
+    const ctVal = avgCT !== null ? avgCT : 0;
+    const hasSide = avgT !== null && avgCT !== null;
+    const weakSide = hasSide ? (ctVal < tVal ? "CT" : "T") : "BOTH";
+    const weakVal = hasSide ? Math.min(tVal, ctVal) : avgRating;
+    const sideGap = hasSide ? Math.abs(tVal - ctVal) : 0;
+    const sideBase = hasSide ? (70 + (weakVal * 9) + ((tVal + ctVal) / 2) * 3.5) : (70 + avgRating * 8);
+    let sideScore = Math.round(diagClamp(sideBase - (sideGap >= 2.2 ? 9 : 0), 8, 99));
+    const sideSt = diagStatusFromScore(sideScore);
+    const sideSev = Math.round(diagClamp((100 - sideScore) + (sideGap >= 2.2 ? 12 : 0) + (lCT !== null && lCT <= -2.0 ? 8 : 0) + (lT !== null && lT <= -2.0 ? 8 : 0), 0, 100));
+    const weakLossSideStr = hasSide
+      ? (weakSide === "CT"
+        ? (en => en ? `CT side collapses (${diagFmtSigned(ctVal, 2)} overall, ${diagFmtSigned(lCT, 2)} in losses)` : `CT 防守偏弱（均 ${diagFmtSigned(ctVal, 2)}，敗場 ${diagFmtSigned(lCT, 2)}）`)
+        : (en => en ? `T side stalls (${diagFmtSigned(tVal, 2)} overall, ${diagFmtSigned(lT, 2)} in losses)` : `T 進攻受阻（均 ${diagFmtSigned(tVal, 2)}，敗場 ${diagFmtSigned(lT, 2)}）`))
+      : (en => en ? "Insufficient T/CT split data" : "半場數據樣本較少");
+    pillars.push({
+      id: "sides",
+      titleZh: hasSide ? (weakSide === "CT" ? "CT 防守端穩定度" : "T 進攻端突破力") : "攻防半場均衡度",
+      titleEn: hasSide ? (weakSide === "CT" ? "CT-Side Hold Stability" : "T-Side Entry Impact") : "T / CT Side Balance",
+      score: sideScore, severity: sideSev, status: sideSt,
+      mainValStr: hasSide ? `T ${diagFmtSigned(tVal, 2)} · CT ${diagFmtSigned(ctVal, 2)}` : diagFmtSigned(avgRating, 2),
+      benchStr: "0.00 / 0.00",
+      wlDeltaStr: hasSide ? `Δ ${sideGap.toFixed(2)}` : "--",
+      evidenceZh: weakLossSideStr(false) + (hasSide ? `；攻防落差達 ${sideGap.toFixed(2)}` : ""),
+      evidenceEn: weakLossSideStr(true) + (hasSide ? `; side gap ${sideGap.toFixed(2)}` : ""),
+      drillTitleZh: weakSide === "CT" ? "CT 防守換點與延遲道具" : "T 進攻默契爆彈與補槍",
+      drillTitleEn: weakSide === "CT" ? "CT Off-Angles & Delay Utility" : "T-Side Entry Timing & Defaulting",
+      drillBodyZh: weakSide === "CT"
+        ? `你目前最大的失分半場在 CT 防守：每次拿完首殺立即退位換點，別原地死架第二次；開局前 25 秒留一顆煙或火拖延對手快攻，等隊友回防再打交叉火力。`
+        : `你目前最大的失分半場在 T 進攻：避免在沒有閃光或隊友跟隨的情況下第一個乾拉破點。改打預設架槍騙道具，確定對方人數後再集中一波同步進點。`,
+      drillBodyEn: weakSide === "CT"
+        ? `Your CT side bleeds the most rounds: reposition after every opening duel instead of re-peeking the same angle, and save a smoke/molotov to delay rushes until rotating teammates arrive.`
+        : `Your T side struggles to break sites: stop dry-peeking alone without a flash or trade partner. Default for info first, bait defender utility, then execute together with synced flashes.`,
+      drillMinutes: "10m"
+    });
+
+    // 4. Teamplay & Trading
+    const tpParts = [];
+    if (tradePct !== null) tpParts.push(diagClamp(72 + (tradePct - bench.trade) * 1.4, 10, 100));
+    tpParts.push(diagClamp(68 + (avgAssists - 4.2) * 5.5, 20, 98));
+    let tpScore = Math.round(tpParts.reduce((a, b) => a + b, 0) / tpParts.length);
+    const tradeDrop = (wTrade !== null && lTrade !== null) ? (lTrade - wTrade) : 0;
+    if (tradeDrop <= -10) tpScore = Math.round(diagClamp(tpScore - 8, 8, 99));
+    const tpSt = diagStatusFromScore(tpScore);
+    const tpSev = Math.round(diagClamp((100 - tpScore) + (tradeDrop <= -10 ? 10 : 0), 0, 100));
+    pillars.push({
+      id: "teamplay",
+      titleZh: "團隊協同與補槍", titleEn: "Teamplay & Trading",
+      score: tpScore, severity: tpSev, status: tpSt,
+      mainValStr: tradePct !== null ? `${Math.round(tradePct)}% Trade` : `${avgAssists.toFixed(1)} A/M`,
+      benchStr: `${bench.trade}%`,
+      wlDeltaStr: tradeDrop !== 0 ? `Δ ${diagFmtSigned(tradeDrop, 0)}%` : "--",
+      evidenceZh: `補槍成功率 ${tradePct !== null ? Math.round(tradePct) + "%" : "--"}（均標 ${bench.trade}%）· 場均助攻 ${avgAssists.toFixed(1)}${tradeDrop <= -8 ? ` · 敗場補槍掉 ${Math.abs(Math.round(tradeDrop))}%` : ""}`,
+      evidenceEn: `Trade success ${tradePct !== null ? Math.round(tradePct) + "%" : "--"} (avg ${bench.trade}%) · ${avgAssists.toFixed(1)} Assists/M${tradeDrop <= -8 ? ` · drops ${Math.abs(Math.round(tradeDrop))}% in losses` : ""}`,
+      drillTitleZh: "雙人跟槍間距訓練", drillTitleEn: "Buddy Spacing & Instant Trade",
+      drillBodyZh: `與隊友保持 1～2 個身位的補槍間距（看得到隊友槍線但不會被同一顆掃射雙殺）。隊友倒下 1.5 秒內必須立刻補槍，別躲在後面等人死完再打 1vX。`,
+      drillBodyEn: `Keep 1-2 player lengths behind your entry so you can swing within 1.5s of their death without lining up for a spray transfer. Stop baiting into unwinnable 1vX clutches.`,
+      drillMinutes: "In-Game"
+    });
+
+    // 5. Utility & Economy
+    const utParts = [];
+    if (avgUtil !== null) utParts.push(diagClamp(72 + (avgUtil - bench.util) * 1.1, 10, 100));
+    if (flashPer !== null) utParts.push(diagClamp(72 + (flashPer - bench.flFoe) * 45, 10, 100));
+    if (avgHe !== null) utParts.push(diagClamp(72 + (avgHe - bench.heFoe) * 3.0, 10, 100));
+    if (avgUDeath !== null) utParts.push(diagClamp(72 + (bench.uDeath - avgUDeath) * 0.14, 10, 100));
+    let utScore = utParts.length ? Math.round(utParts.reduce((a, b) => a + b, 0) / utParts.length) : 65;
+    const utSt = diagStatusFromScore(utScore);
+    const highUDeath = avgUDeath !== null && avgUDeath > bench.uDeath + 65;
+    const utSev = Math.round(diagClamp((100 - utScore) + (highUDeath ? 12 : 0), 0, 100));
+    pillars.push({
+      id: "utility",
+      titleZh: "道具效率與經濟控管", titleEn: "Utility & Economy",
+      score: utScore, severity: utSev, status: utSt,
+      mainValStr: avgUDeath !== null ? `$${Math.round(avgUDeath)}` : (avgUtil !== null ? `Util ${Math.round(avgUtil)}` : "--"),
+      benchStr: `$${bench.uDeath} / Util ${bench.util}`,
+      wlDeltaStr: (wUDeath !== null && lUDeath !== null) ? `$${diagFmtSigned(lUDeath - wUDeath, 0)}` : "--",
+      evidenceZh: `道具評分 ${avgUtil !== null ? Math.round(avgUtil) : "--"}（均標 ${bench.util}）· 閃光命中 ${flashPer !== null ? flashPer.toFixed(2) : "--"}/顆 · 死亡遺留道具 $${avgUDeath !== null ? Math.round(avgUDeath) : "--"}（均標 $${bench.uDeath}）`,
+      evidenceEn: `Util rating ${avgUtil !== null ? Math.round(avgUtil) : "--"} (avg ${bench.util}) · ${flashPer !== null ? flashPer.toFixed(2) : "--"} foe/flash · $${avgUDeath !== null ? Math.round(avgUDeath) : "--"} lost on death (avg $${bench.uDeath})`,
+      drillTitleZh: "每張主力圖必背 4 顆實用道具", drillTitleEn: "4 Essential Lineups Per Main Map",
+      drillBodyZh: highUDeath
+        ? `你平均死前身上還留著 $${Math.round(avgUDeath)} 的道具沒丟！在進點或接戰前先用掉 1 顆閃光／煙霧幫自己創造優勢，別把錢白白送給對手。`
+        : `每天花 8 分鐘在練習房背熟主力地圖的 2 顆關鍵煙霧 + 2 顆彈牆瞬爆閃，把閃光致盲效率拉升到 ${bench.flFoe.toFixed(2)} 人/顆以上。`,
+      drillBodyEn: highUDeath
+        ? `You die holding an average of $${Math.round(avgUDeath)} in unused utility! Commit to throwing one flash or smoke BEFORE swinging high-risk duels so your investment converts to rounds.`
+        : `Spend 8 min learning 2 staple smokes and 2 bounce pop-flashes for your main map to push your enemy-flash efficiency above ${bench.flFoe.toFixed(2)} foes/flash.`,
+      drillMinutes: "8m"
+    });
+
+    // 6. Mental, Close Games & Session Fatigue
+    let mScore = 72;
+    if (closeLossPct >= 50) mScore -= 10;
+    if (fatigueDrop <= -1.2) mScore -= 16;
+    else if (fatigueDrop <= -0.6) mScore -= 8;
+    if (tiltDrop <= -1.2) mScore -= 14;
+    else if (tiltDrop <= -0.6) mScore -= 7;
+    if (avgSurv !== null && avgSurv < 26) mScore -= 8;
+    mScore = Math.round(diagClamp(mScore, 12, 96));
+    const mSt = diagStatusFromScore(mScore);
+    const mSev = Math.round(diagClamp((100 - mScore) + (streakType === "L" && streakCount >= 3 ? 14 : 0), 0, 100));
+    pillars.push({
+      id: "mental",
+      titleZh: "關鍵局與連打疲勞控管", titleEn: "Clutch, Fatigue & Tilt",
+      score: mScore, severity: mSev, status: mSt,
+      mainValStr: `${closeLosses}/${losses.length} Close`,
+      benchStr: fatigueDrop <= -0.8 ? `Fatigue ${diagFmtSigned(fatigueDrop, 2)}` : (tiltDrop <= -0.8 ? `Tilt ${diagFmtSigned(tiltDrop, 2)}` : "OK"),
+      wlDeltaStr: avgSurv !== null ? `Surv ${Math.round(avgSurv)}%` : "--",
+      evidenceZh: `敗場中有 ${closeLosses} 場為 3 分內惜敗（${Math.round(closeLossPct)}%）${fatigueDrop <= -0.6 ? ` · 同日連打後表現下滑 ${Math.abs(fatigueDrop).toFixed(2)}` : ""}${tiltDrop <= -0.6 ? ` · 輸後秒排下滑 ${Math.abs(tiltDrop).toFixed(2)}` : ""}`,
+      evidenceEn: `${closeLosses} of ${losses.length} losses within 3 rounds (${Math.round(closeLossPct)}%)${fatigueDrop <= -0.6 ? ` · session fatigue drop ${Math.abs(fatigueDrop).toFixed(2)}` : ""}${tiltDrop <= -0.6 ? ` · post-loss requeue drop ${Math.abs(tiltDrop).toFixed(2)}` : ""}`,
+      drillTitleZh: "防上頭排位守則（2 連敗停排）", drillTitleEn: "Anti-Tilt Queue Rule (Stop at 2L)",
+      drillBodyZh: `遇到連敗 2 場立刻離座休息 15 分鐘或改打 DM 保持手感，切勿帶著急躁情緒立刻按下一場。關鍵局（10 分後）優先保槍留經濟與執行最穩的戰術，不盲目單人賭博。`,
+      drillBodyEn: `Take a 15-minute break or play calm DM after any 2-game loss streak — never rage-queue. In late rounds (10+), play high-percentage setups and disciplined saves instead of hero peeks.`,
+      drillMinutes: "Rule"
+    });
+
+    const sortedPillars = pillars.slice().sort((a, b) => b.severity - a.severity);
+    const top3 = sortedPillars.slice(0, 3);
+    const p1 = top3[0], p2 = top3[1];
+
+    // Core Verdict
+    let verdictLevel = "ok";
+    if (wr < 44 || (streakType === "L" && streakCount >= 3)) verdictLevel = "critical";
+    else if (wr < 52 || p1.severity >= 58) verdictLevel = "warning";
+    else if (wr >= 58 && avgRating >= 0.4) verdictLevel = "strong";
+
+    let headlineZh = "", headlineEn = "", summaryZh = "", summaryEn = "";
+    if (verdictLevel === "critical") {
+      headlineZh = `核心敗因：「${p1.titleZh}」拖垮勝率，加上「${p2.titleZh}」失衡`;
+      headlineEn = `Main Loss Driver: "${p1.titleEn}" paired with "${p2.titleEn}"`;
+    } else if (verdictLevel === "warning") {
+      headlineZh = `勝率卡關關鍵：優先修正「${p1.titleZh}」`;
+      headlineEn = `Plateau Bottleneck: Fix "${p1.titleEn}" first`;
+    } else if (verdictLevel === "strong") {
+      headlineZh = `近期狀態火熱（${wr}% 勝率），仍可打磨「${p1.titleZh}」再衝高分`;
+      headlineEn = `Strong form (${wr}% WR) — polish "${p1.titleEn}" to climb further`;
+    } else {
+      headlineZh = `整體表現穩健，最值得優先投資的是「${p1.titleZh}」`;
+      headlineEn = `Balanced form — highest upside lies in "${p1.titleEn}"`;
+    }
+
+    const anatomyZh = losses.length
+      ? `在 ${losses.length} 場敗場中，有 ${underperformLosses} 場屬於個人失常（Rating ≤ -1.0）、${closeLosses} 場是 3 分內惜敗、${carryLosses} 場屬於高輸出盡力局。`
+      : `此區間暫無敗場紀錄。`;
+    const anatomyEn = losses.length
+      ? `Across ${losses.length} losses: ${underperformLosses} were low-impact games (Rating <= -1.0), ${closeLosses} were close (<= 3 rounds), and ${carryLosses} were high-effort carry losses.`
+      : `No losses recorded in this timeframe.`;
+
+    summaryZh = `${anatomyZh}${p1.evidenceZh}。`;
+    summaryEn = `${anatomyEn} ${p1.evidenceEn}.`;
+
+    // Win vs Loss Table Rows
+    const wlRows = [
+      { lblZh: "Leetify Rating", lblEn: "Leetify Rating", w: wRate !== null ? diagFmtSigned(wRate, 2) : "--", l: lRate !== null ? diagFmtSigned(lRate, 2) : "--", d: (wRate !== null && lRate !== null) ? diagFmtSigned(lRate - wRate, 2) : "--", b: "0.00", bad: ratDrop <= -1.8, good: ratDrop > -0.4 && wRate !== null && lRate !== null },
+      { lblZh: "T 進攻 Rating", lblEn: "T-Side Rating", w: wT !== null ? diagFmtSigned(wT, 2) : "--", l: lT !== null ? diagFmtSigned(lT, 2) : "--", d: (wT !== null && lT !== null) ? diagFmtSigned(lT - wT, 2) : "--", b: "0.00", bad: (wT !== null && lT !== null && lT - wT <= -2.0), good: false },
+      { lblZh: "CT 防守 Rating", lblEn: "CT-Side Rating", w: wCT !== null ? diagFmtSigned(wCT, 2) : "--", l: lCT !== null ? diagFmtSigned(lCT, 2) : "--", d: (wCT !== null && lCT !== null) ? diagFmtSigned(lCT - wCT, 2) : "--", b: "0.00", bad: (wCT !== null && lCT !== null && lCT - wCT <= -2.0), good: false },
+      { lblZh: "場均傷害 ADR", lblEn: "ADR", w: wAdr !== null ? Math.round(wAdr) : "--", l: lAdr !== null ? Math.round(lAdr) : "--", d: (wAdr !== null && lAdr !== null) ? diagFmtSigned(lAdr - wAdr, 0) : "--", b: bench.adr, bad: adrDrop <= -14, good: adrDrop >= 0 && wAdr !== null && lAdr !== null },
+      { lblZh: "K/D 比值", lblEn: "K/D Ratio", w: wKd !== null ? wKd.toFixed(2) : "--", l: lKd !== null ? lKd.toFixed(2) : "--", d: (wKd !== null && lKd !== null) ? diagFmtSigned(lKd - wKd, 2) : "--", b: bench.kd.toFixed(2), bad: (wKd !== null && lKd !== null && lKd - wKd <= -0.25), good: false },
+      { lblZh: "預瞄誤差 Preaim", lblEn: "Preaim Angle", w: wPre !== null ? wPre.toFixed(1) + "°" : "--", l: lPre !== null ? lPre.toFixed(1) + "°" : "--", d: (wPre !== null && lPre !== null) ? diagFmtSigned(lPre - wPre, 1) + "°" : "--", b: bench.preaim.toFixed(1) + "°", bad: preWorse >= 1.0, good: preWorse <= -0.5 },
+      { lblZh: "反應時間 TTD", lblEn: "Time to Damage", w: wTtd !== null ? Math.round(wTtd) + "ms" : "--", l: lTtd !== null ? Math.round(lTtd) + "ms" : "--", d: (wTtd !== null && lTtd !== null) ? diagFmtSigned(lTtd - wTtd, 0) + "ms" : "--", b: bench.ttd + "ms", bad: ttdWorse >= 35, good: ttdWorse <= -20 },
+      { lblZh: "急停好球 CS%", lblEn: "Counter-Strafe %", w: wCs !== null ? Math.round(wCs) + "%" : "--", l: lCs !== null ? Math.round(lCs) + "%" : "--", d: (wCs !== null && lCs !== null) ? diagFmtSigned(lCs - wCs, 0) + "%" : "--", b: bench.csGood + "%", bad: csDrop <= -5, good: csDrop >= 2 },
+      { lblZh: "見敵命中 Spotted", lblEn: "Spotted Acc %", w: wSpot !== null ? Math.round(wSpot) + "%" : "--", l: lSpot !== null ? Math.round(lSpot) + "%" : "--", d: (wSpot !== null && lSpot !== null) ? diagFmtSigned(lSpot - wSpot, 0) + "%" : "--", b: bench.accSpot + "%", bad: (wSpot !== null && lSpot !== null && lSpot - wSpot <= -4), good: false },
+      { lblZh: "補槍率 Trade%", lblEn: "Trade Success %", w: wTrade !== null ? Math.round(wTrade) + "%" : "--", l: lTrade !== null ? Math.round(lTrade) + "%" : "--", d: (wTrade !== null && lTrade !== null) ? diagFmtSigned(lTrade - wTrade, 0) + "%" : "--", b: bench.trade + "%", bad: tradeDrop <= -10, good: tradeDrop >= 3 },
+      { lblZh: "死亡遺留道具 $", lblEn: "Util Lost on Death", w: wUDeath !== null ? "$" + Math.round(wUDeath) : "--", l: lUDeath !== null ? "$" + Math.round(lUDeath) : "--", d: (wUDeath !== null && lUDeath !== null) ? "$" + diagFmtSigned(lUDeath - wUDeath, 0) : "--", b: "$" + bench.uDeath, bad: (wUDeath !== null && lUDeath !== null && lUDeath - wUDeath >= 60), good: false }
+    ];
+
+    // Map Bleed Breakdown
+    const mapAgg = {};
+    rows.forEach(r => {
+      if (!mapAgg[r.map]) mapAgg[r.map] = { map: r.map, rows: [], w: 0, l: 0, t: 0 };
+      mapAgg[r.map].rows.push(r);
+      if (r.res === "W") mapAgg[r.map].w++;
+      else if (r.res === "L") mapAgg[r.map].l++;
+      else mapAgg[r.map].t++;
+    });
+    const mapBleed = Object.keys(mapAgg).map(k => {
+      const m = mapAgg[k];
+      const dec = m.w + m.l;
+      return {
+        map: m.map, n: m.rows.length, w: m.w, l: m.l, t: m.t,
+        wr: dec ? Math.round((m.w / dec) * 100) : 0,
+        net: m.w - m.l,
+        avgRat: diagAvgNum(m.rows, x => x.rating) || 0,
+        tRat: diagAvgNum(m.rows, x => x.tRating),
+        ctRat: diagAvgNum(m.rows, x => x.ctRating)
+      };
+    }).sort((a, b) => (a.net - b.net) || (a.wr - b.wr) || (b.n - a.n));
+
+    // Recent Loss Match Tags (up to 8 most recent losses)
+    const lossList = losses.slice(0, 8).map(r => {
+      const tags = [];
+      if (r.tRating !== null && r.ctRating !== null) {
+        if (r.ctRating <= -2.0 && r.ctRating < r.tRating - 0.8) tags.push({ txtZh: "CT 崩盤", txtEn: "CT Collapse", cls: "" });
+        else if (r.tRating <= -2.0 && r.tRating < r.ctRating - 0.8) tags.push({ txtZh: "T 進攻卡死", txtEn: "T Stall", cls: "" });
+      }
+      if (r.csGood > 0 && r.csGood < bench.csGood - 8) tags.push({ txtZh: "急停失準", txtEn: "Poor CS%", cls: "warn" });
+      if (r.preaim > 0 && r.preaim > bench.preaim + 2.0) tags.push({ txtZh: "預瞄偏寬", txtEn: "Wide Preaim", cls: "warn" });
+      if (r.uDeath > bench.uDeath + 90) tags.push({ txtZh: "道具帶死", txtEn: "Util Wasted", cls: "warn" });
+      if (r.rating <= -1.5) tags.push({ txtZh: "低輸出局", txtEn: "Low Impact", cls: "" });
+      if (r.isCloseGame) tags.push({ txtZh: "惜敗關鍵局", txtEn: "Close Loss", cls: "info" });
+      if (r.rating >= 0.3 && r.allyAvgRating !== null && r.allyAvgRating <= -0.5) tags.push({ txtZh: "盡力局", txtEn: "Carry Loss", cls: "info" });
+      if (!tags.length) tags.push({ txtZh: "對局失利", txtEn: "Match Loss", cls: "info" });
+      return { row: r, tags: tags.slice(0, 3) };
+    });
+
+    return {
+      lowData: false, count: n, wins: wins.length, losses: losses.length, ties: ties.length,
+      wr, avgRating, avgAdr, avgKd, avgHs, streakType, streakCount, trendDrop,
+      closeLosses, carryLosses, underperformLosses,
+      verdictLevel, headlineZh, headlineEn, summaryZh, summaryEn,
+      pillars: sortedPillars, top3, wlRows, mapBleed, lossList,
+      fatigue: { b12, b34, b5p, tiltStat, freshStat, fatigueDrop, tiltDrop }
+    };
+  }
+
+  function renderDiagnosticView() {
+    const body = document.getElementById("diagBody");
+    if (!body) return;
+    const en = state.lang === "en";
+    const tf = state.diagTf || "m20";
+    document.querySelectorAll("#diagTfGroup [data-diag-tf]").forEach(b => {
+      b.classList.toggle("active", b.getAttribute("data-diag-tf") === tf);
+    });
+    const benchSel = document.getElementById("diagRankBenchSel");
+    if (benchSel && benchSel.value !== (state.rankBenchKey || "auto")) {
+      benchSel.value = state.rankBenchKey || "auto";
+    }
+
+    const focusSid = state.viewingFriendSteam64 || state.steam64;
+    const prof = focusSid ? state.profiles[focusSid] : null;
+    const focusName = (state.inspector && state.inspector.active)
+      ? (state.inspector.name || state.inspector.sid)
+      : (state.userName || (en ? "MY ACCOUNT" : "我的帳號"));
+    const scopeEl = document.getElementById("diagScopeBadge");
+    if (scopeEl) scopeEl.textContent = (state.inspector && state.inspector.active) ? (focusName.toUpperCase() + " · INSPECT") : (en ? "MY ACCOUNT" : "我的帳號");
+
+    const allRows = extractMyRecords();
+    const limit = tf === "m10" ? 10 : (tf === "m20" ? 20 : (tf === "m30" ? 30 : allRows.length));
+    const rows = allRows.slice(0, limit);
+    const sampleEl = document.getElementById("diagSampleBadge");
+    if (sampleEl) sampleEl.textContent = `${rows.length} MATCHES`;
+
+    const bench = getActiveRankBench();
+    const rep = computeDiagnosticReport(rows, bench, prof);
+    currentDiagChartRows = rows.slice().sort((a, b) => a.ts - b.ts);
+    if (typeof updateDiagFabStatus === "function") updateDiagFabStatus();
+
+    if (rep.lowData) {
+      body.innerHTML = `<div class="diag-card" style="text-align:center;padding:36px 20px;">
+        <div class="diag-headline">${en ? "Need at least 3 matches to run diagnosis" : "至少需要 3 場對局才能進行深度競技診斷"}</div>
+        <div class="diag-summary">${en ? `Currently found ${rep.count} match(es). Play or sync more CS2 matches to unlock root-cause loss analysis.` : `目前僅讀取到 ${rep.count} 場對局。請先同步或完成更多 CS2 比賽後再回到這裡查看敗因分析。`}</div>
+      </div>`;
+      return;
+    }
+
+    const streakTxt = rep.streakCount >= 2
+      ? (rep.streakType === "L" ? (en ? `${rep.streakCount}L Streak` : `${rep.streakCount} 連敗`) : (en ? `${rep.streakCount}W Streak` : `${rep.streakCount} 連勝`))
+      : (en ? "Mixed" : "勝負交錯");
+    const streakCol = (rep.streakType === "L" && rep.streakCount >= 2) ? "var(--down)" : (rep.streakType === "W" && rep.streakCount >= 2 ? "var(--up-bright)" : "var(--text-bright)");
+    const wrCol = rep.wr < 45 ? "var(--down)" : (rep.wr >= 55 ? "var(--up-bright)" : "var(--amber)");
+    const ratCol = rep.avgRating < 0 ? "var(--down)" : "var(--up-bright)";
+
+    const top3Html = rep.top3.map((p, i) => `
+      <div class="diag-top3-item">
+        <span class="diag-rank-num r${i + 1}">${i + 1}</span>
+        <div class="diag-top3-info">
+          <div class="diag-top3-title">
+            <span>${escapeHtml(en ? p.titleEn : p.titleZh)}</span>
+            <span class="diag-sev-pill ${p.status}">${diagStatusLabel(p.status, en)} · ${p.score}</span>
+          </div>
+          <div class="diag-top3-sub">${escapeHtml(en ? p.evidenceEn : p.evidenceZh)}</div>
+        </div>
+      </div>`).join("");
+
+    const pillarsHtml = rep.pillars.map(p => `
+      <div class="diag-pillar-item">
+        <div class="diag-pillar-top">
+          <span class="diag-pillar-name">${escapeHtml(en ? p.titleEn : p.titleZh)} <span class="diag-sev-pill ${p.status}">${diagStatusLabel(p.status, en)}</span></span>
+          <span class="diag-pillar-meta"><span>${escapeHtml(p.mainValStr)}</span><span style="color:var(--muted);">vs ${escapeHtml(p.benchStr)}</span><b style="color:${p.status==='critical'?'var(--down)':(p.status==='warning'?'var(--amber)':(p.status==='strong'?'var(--up-bright)':'var(--accent1)'))}">${p.score}</b></span>
+        </div>
+        <div class="diag-bar-track"><div class="diag-bar-fill ${p.status}" style="width:${p.score}%"></div></div>
+        <div class="diag-pillar-ev">${escapeHtml(en ? p.evidenceEn : p.evidenceZh)}</div>
+      </div>`).join("");
+
+    const wlHtml = rep.wlRows.map(row => `
+      <tr class="${row.bad ? "bad-drop" : (row.good ? "good-delta" : "")}">
+        <td>${escapeHtml(en ? row.lblEn : row.lblZh)}</td>
+        <td>${escapeHtml(String(row.w))}</td>
+        <td>${escapeHtml(String(row.l))}</td>
+        <td>${escapeHtml(String(row.d))}</td>
+        <td style="color:var(--muted);">${escapeHtml(String(row.b))}</td>
+      </tr>`).join("");
+
+    const mapHtml = rep.mapBleed.slice(0, 7).map(m => {
+      const mCol = m.wr < 45 ? "var(--down)" : (m.wr >= 55 ? "var(--up-bright)" : "var(--amber)");
+      return `<div class="diag-map-row">
+        <span class="diag-map-name">${escapeHtml(m.map)}</span>
+        <span class="diag-map-rec">${m.w}W-${m.l}L${m.t ? "-" + m.t + "T" : ""}</span>
+        <div class="diag-map-bar"><i style="width:${m.wr}%;background:${mCol};"></i></div>
+        <span class="diag-map-wr" style="color:${mCol};">${m.wr}%</span>
+        <span class="diag-map-split">T ${diagFmtSigned(m.tRat, 1)} / CT ${diagFmtSigned(m.ctRat, 1)}</span>
+      </div>`;
+    }).join("");
+
+    const f = rep.fatigue;
+    const fmtB = (b) => b.n ? `${b.wr !== null ? b.wr + "%" : "--"} WR` : "--";
+    const fmtBRat = (b) => b.n ? `${b.n}M · R ${diagFmtSigned(b.rat, 2)}` : (en ? "No data" : "無樣本");
+
+    const planHtml = rep.top3.map((p, i) => `
+      <div class="diag-plan-card p${i + 1}">
+        <div class="diag-plan-hdr">
+          <span class="diag-plan-title">#${i + 1} ${escapeHtml(en ? p.drillTitleEn : p.drillTitleZh)}</span>
+          <span class="diag-plan-min">${escapeHtml(p.drillMinutes)}</span>
+        </div>
+        <div class="diag-plan-body">${escapeHtml(en ? p.drillBodyEn : p.drillBodyZh)}</div>
+      </div>`).join("");
+
+    const lossesHtml = rep.lossList.length ? rep.lossList.map(item => {
+      const r = item.row;
+      return `<button type="button" class="diag-loss-row" onclick="jumpDiagMatch(${r.origIdx})">
+        <span class="diag-loss-map">${escapeHtml(r.map)}</span>
+        <span class="diag-loss-score">${escapeHtml(r.score)}</span>
+        <span class="diag-loss-stat">${formatShortDate(r.date)} · K/D ${r.kills}/${r.deaths} · ADR ${r.adr} · R ${diagFmtSigned(r.rating, 2)}</span>
+        <span class="diag-loss-tags">${item.tags.map(tg => `<span class="diag-tag ${tg.cls}">${escapeHtml(en ? tg.txtEn : tg.txtZh)}</span>`).join("")}</span>
+      </button>`;
+    }).join("") : `<div class="diag-card-sub" style="padding:8px 2px;">${en ? "No losses found in this timeframe." : "此區間沒有敗場紀錄，繼續保持！"}</div>`;
+
+    body.innerHTML = `
+      <div class="diag-hero sev-${rep.verdictLevel}">
+        <div class="diag-hero-left">
+          <div class="diag-eyebrow">
+            <span>${en ? "ROOT-CAUSE LOSS VERDICT" : "核心敗因診斷報告"}</span>
+            <span class="diag-sev-pill ${rep.verdictLevel}">${en ? "VS " + bench.label : "基準 " + bench.label}</span>
+          </div>
+          <div class="diag-headline">${escapeHtml(en ? rep.headlineEn : rep.headlineZh)}</div>
+          <div class="diag-summary">${escapeHtml(en ? rep.summaryEn : rep.summaryZh)}</div>
+          <div class="diag-kpi-row">
+            <div class="diag-kpi-chip"><span class="diag-kpi-lbl">${en ? "Record" : "區間戰績"}</span><span class="diag-kpi-val">${rep.wins}W-${rep.losses}L${rep.ties ? "-" + rep.ties + "T" : ""}</span></div>
+            <div class="diag-kpi-chip"><span class="diag-kpi-lbl">${en ? "Win Rate" : "勝率"}</span><span class="diag-kpi-val" style="color:${wrCol};">${rep.wr}%</span></div>
+            <div class="diag-kpi-chip"><span class="diag-kpi-lbl">${en ? "Avg Rating" : "場均 Rating"}</span><span class="diag-kpi-val" style="color:${ratCol};">${diagFmtSigned(rep.avgRating, 2)}</span></div>
+            <div class="diag-kpi-chip"><span class="diag-kpi-lbl">${en ? "Current Streak" : "目前狀態"}</span><span class="diag-kpi-val" style="color:${streakCol};">${escapeHtml(streakTxt)}</span></div>
+            <div class="diag-kpi-chip"><span class="diag-kpi-lbl">${en ? "5M Trend" : "近 5 場走勢"}</span><span class="diag-kpi-val" style="color:${rep.trendDrop < -0.5 ? "var(--down)" : (rep.trendDrop > 0.5 ? "var(--up-bright)" : "var(--text-bright)")};">${diagFmtSigned(rep.trendDrop, 2)}</span></div>
+          </div>
+        </div>
+        <div class="diag-top3-box">
+          <div class="diag-top3-hdr">${en ? "TOP 3 BOTTLENECKS TO FIX FIRST" : "最優先修正的 3 大技術瓶頸"}</div>
+          <div class="diag-top3-list">${top3Html}</div>
+        </div>
+      </div>
+
+      <div class="diag-grid-2">
+        <div class="diag-card">
+          <div class="diag-card-hdr">
+            <span class="diag-card-title">${en ? "6-Pillar Diagnostic Scorecard" : "六大技術環節健檢分數"}</span>
+            <span class="diag-card-sub">${en ? "Sorted by severity (worst first)" : "依急迫度由高到低排序"}</span>
+          </div>
+          <div class="diag-pillar-list">${pillarsHtml}</div>
+        </div>
+
+        <div class="diag-card">
+          <div class="diag-card-hdr">
+            <span class="diag-card-title">${en ? "Win vs Loss Technical Breakdown" : "勝場 vs 敗場技術對比"}</span>
+            <span class="diag-card-sub">${en ? "Red = big drop when losing" : "紅字代表敗場時明顯下滑"}</span>
+          </div>
+          <div class="diag-wl-wrap">
+            <table class="diag-wl-table">
+              <thead><tr>
+                <th>${en ? "Metric" : "數據指標"}</th>
+                <th>${en ? "Wins" : "勝場均"}</th>
+                <th>${en ? "Losses" : "敗場均"}</th>
+                <th>${en ? "Delta" : "落差"}</th>
+                <th>${en ? "Rank Avg" : "同段均標"}</th>
+              </tr></thead>
+              <tbody>${wlHtml}</tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="diag-card">
+        <div class="diag-card-hdr">
+          <span class="diag-card-title">${en ? "Form Trajectory & Session Fatigue Markers" : "近期狀態曲線與連打疲勞標記"}</span>
+          <span class="diag-card-sub">${en ? "Green = Win · Red = Loss · Ring = Session Game 4+" : "綠點=勝 · 紅點=敗 · 外圈=同日連打第 4 場以上"}</span>
+        </div>
+        <div class="diag-chart-wrap"><canvas id="diagFormCanvas"></canvas></div>
+      </div>
+
+      <div class="diag-grid-2">
+        <div class="diag-card">
+          <div class="diag-card-hdr">
+            <span class="diag-card-title">${en ? "Map Bleed Breakdown" : "掉分黑洞地圖分析"}</span>
+            <span class="diag-card-sub">${en ? "Sorted by worst net W-L" : "依淨勝差由最差排序"}</span>
+          </div>
+          <div class="diag-map-list">${mapHtml}</div>
+        </div>
+
+        <div class="diag-card">
+          <div class="diag-card-hdr">
+            <span class="diag-card-title">${en ? "Session Fatigue, Tilt & Loss Anatomy" : "連打疲勞、上頭與敗場結構"}</span>
+            <span class="diag-card-sub">${en ? "Same session = < 90 min gap" : "間隔 90 分鐘內視為同次連打"}</span>
+          </div>
+          <div class="diag-fatigue-grid">
+            <div class="diag-fat-box"><span class="diag-fat-lbl">${en ? "Games 1-2" : "前 1-2 場"}</span><span class="diag-fat-val">${fmtB(f.b12)}</span><span class="diag-fat-sub">${fmtBRat(f.b12)}</span></div>
+            <div class="diag-fat-box"><span class="diag-fat-lbl">${en ? "Games 3-4" : "連打 3-4 場"}</span><span class="diag-fat-val" style="color:${f.b34.rat !== null && f.b12.rat !== null && f.b34.rat < f.b12.rat - 0.8 ? "var(--down)" : "var(--text-bright)"};">${fmtB(f.b34)}</span><span class="diag-fat-sub">${fmtBRat(f.b34)}</span></div>
+            <div class="diag-fat-box"><span class="diag-fat-lbl">${en ? "Games 5+" : "連打 5+ 場"}</span><span class="diag-fat-val" style="color:${f.b5p.rat !== null && f.b12.rat !== null && f.b5p.rat < f.b12.rat - 0.8 ? "var(--down)" : "var(--text-bright)"};">${fmtB(f.b5p)}</span><span class="diag-fat-sub">${fmtBRat(f.b5p)}</span></div>
+          </div>
+          <div class="diag-anatomy-strip">
+            <div class="diag-fat-box"><span class="diag-fat-lbl">${en ? "Low Impact L" : "個人失常敗"}</span><span class="diag-fat-val" style="color:${rep.underperformLosses > 0 ? "var(--down)" : "var(--text-bright)"};">${rep.underperformLosses}</span><span class="diag-fat-sub">Rating ≤ -1.0</span></div>
+            <div class="diag-fat-box"><span class="diag-fat-lbl">${en ? "Close Losses" : "3 分內惜敗"}</span><span class="diag-fat-val" style="color:var(--amber);">${rep.closeLosses}</span><span class="diag-fat-sub">${en ? "Decided by clutch" : "差關鍵局收尾"}</span></div>
+            <div class="diag-fat-box"><span class="diag-fat-lbl">${en ? "Carry Losses" : "高輸出盡力局"}</span><span class="diag-fat-val" style="color:var(--accent1);">${rep.carryLosses}</span><span class="diag-fat-sub">${en ? "Rating ≥ +0.3" : "個人發揮正常"}</span></div>
+          </div>
+          <div class="diag-card-sub" style="line-height:1.45;">
+            ${en
+              ? `Post-loss requeue (<90m): ${f.tiltStat.n}M, avg R ${diagFmtSigned(f.tiltStat.rat, 2)} vs fresh/post-win: ${f.freshStat.n}M, avg R ${diagFmtSigned(f.freshStat.rat, 2)}.`
+              : `輸後 90 分鐘內秒排：${f.tiltStat.n} 場（均 R ${diagFmtSigned(f.tiltStat.rat, 2)}） · 休息或勝後開排：${f.freshStat.n} 場（均 R ${diagFmtSigned(f.freshStat.rat, 2)}）。`}
+          </div>
+        </div>
+      </div>
+
+      <div class="diag-card">
+        <div class="diag-card-hdr">
+          <span class="diag-card-title">${en ? "Personalized 15-Minute Practice Prescription" : "專屬修正訓練處方（每日 15 分鐘）"}</span>
+          <span class="diag-card-sub">${en ? "Generated directly from your Top 3 bottlenecks" : "針對你目前最弱的 3 個環節自動生成"}</span>
+        </div>
+        <div class="diag-plan-grid">${planHtml}</div>
+      </div>
+
+      <div class="diag-card">
+        <div class="diag-card-hdr">
+          <span class="diag-card-title">${en ? "Recent Losses Quick-Jump Review" : "近期敗場復盤快切"}</span>
+          <span class="diag-card-sub">${en ? "Click any loss to open its 10-player scoreboard" : "點擊任一敗場直接跳轉 10 人詳細數據"}</span>
+        </div>
+        <div class="diag-loss-list">${lossesHtml}</div>
+      </div>
+    `;
+
+    requestAnimationFrame(() => drawDiagFormCanvas(currentDiagChartRows));
+  }
+
+  function drawDiagFormCanvas(rows) {
+    const canvas = document.getElementById("diagFormCanvas");
+    if (!canvas || !Array.isArray(rows) || !rows.length) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width < 60 || rect.height < 60) return;
+    const dpr = window.devicePixelRatio || 1;
+    const W = Math.round(rect.width), H = Math.round(rect.height);
+    const targetW = Math.round(W * dpr), targetH = Math.round(H * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+
+    const cs = getComputedStyle(document.documentElement);
+    const colGrid = cs.getPropertyValue("--border").trim() || "#2a2e39";
+    const colMuted = cs.getPropertyValue("--muted").trim() || "#8b949e";
+    const colAcc = cs.getPropertyValue("--accent1").trim() || "#2962ff";
+    const colUp = cs.getPropertyValue("--up-bright").trim() || "#26a69a";
+    const colDn = cs.getPropertyValue("--down").trim() || "#f23645";
+    const colAmb = cs.getPropertyValue("--amber").trim() || "#f59e0b";
+
+    const padL = 42, padR = 18, padT = 18, padB = 26;
+    const cw = W - padL - padR, ch = H - padT - padB;
+    const vals = rows.map(r => r.rating || 0);
+    let minV = Math.min(-2, ...vals), maxV = Math.max(2, ...vals);
+    const span = Math.max(1, maxV - minV);
+    minV -= span * 0.12; maxV += span * 0.12;
+    const yOf = (v) => padT + ((maxV - v) / (maxV - minV)) * ch;
+    const xOf = (i) => rows.length === 1 ? (padL + cw / 2) : (padL + (i / (rows.length - 1)) * cw);
+
+    // Grid lines
+    ctx.strokeStyle = colGrid; ctx.lineWidth = 1;
+    ctx.font = '10px "Euclid Circular B", "Euclid Circular A", sans-serif';
+    ctx.fillStyle = colMuted; ctx.textAlign = "right"; ctx.textBaseline = "middle";
+    const ticks = [minV, 0, maxV];
+    ticks.forEach(t => {
+      const y = yOf(t);
+      ctx.save();
+      if (t === 0) ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+      ctx.restore();
+      ctx.fillText((t >= 0 ? "+" : "") + t.toFixed(1), padL - 6, y);
+    });
+
+    // Area fill
+    if (rows.length >= 2) {
+      const grad = ctx.createLinearGradient(0, padT, 0, H - padB);
+      grad.addColorStop(0, "rgba(41,98,255,0.22)");
+      grad.addColorStop(1, "rgba(41,98,255,0.01)");
+      ctx.beginPath();
+      rows.forEach((r, i) => {
+        const x = xOf(i), y = yOf(r.rating || 0);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.lineTo(xOf(rows.length - 1), yOf(0));
+      ctx.lineTo(xOf(0), yOf(0));
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+    }
+
+    // Line
+    ctx.beginPath();
+    ctx.strokeStyle = colAcc; ctx.lineWidth = 2.2;
+    rows.forEach((r, i) => {
+      const x = xOf(i), y = yOf(r.rating || 0);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    // Nodes
+    rows.forEach((r, i) => {
+      const x = xOf(i), y = yOf(r.rating || 0);
+      const nc = r.res === "W" ? colUp : (r.res === "L" ? colDn : colAmb);
+      if (r._sessGameIdx >= 4) {
+        ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2);
+        ctx.strokeStyle = colAmb; ctx.lineWidth = 1.6; ctx.stroke();
+      }
+      ctx.beginPath(); ctx.arc(x, y, 3.8, 0, Math.PI * 2);
+      ctx.fillStyle = nc; ctx.fill();
+    });
+
+    // X-axis first/mid/last labels
+    ctx.fillStyle = colMuted; ctx.textAlign = "center"; ctx.textBaseline = "top";
+    const idxs = rows.length <= 2 ? rows.map((_, i) => i) : [0, Math.floor((rows.length - 1) / 2), rows.length - 1];
+    idxs.forEach(i => {
+      ctx.fillText(formatShortDate(rows[i].date).split(" ")[0], xOf(i), H - padB + 7);
+    });
+  }
+
   /* Interactive TradingView Canvas Chart */
   function getMetricVal(item, m) {
     if (m === "rating") return item.rating;
@@ -8148,6 +9365,7 @@
     });
     window.addEventListener("resize", () => {
       if (state.activeView === "records") drawTvChart();
+      else if (state.activeView === "diagnostic") drawDiagFormCanvas(currentDiagChartRows);
       else if (state.activeView === "profile") {
         if (state.overallTab === "compare") renderComparePaneDom();
         else if (Array.isArray(state.profilePerfSeries)) drawProfilePerfChart(state.profilePerfSeries, state.profilePerfHoverIdx);
@@ -8198,6 +9416,11 @@
     <span id="settingsNavDot" class="upd-dot hidden"></span>
   </button>
 </nav>
+<button type="button" id="diagFabBtn" class="diag-fab" onclick="openDiagnosticCenter(event)" title="CS2 個人競技分析中心">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 7-4-14-3 7H2"/><circle cx="12" cy="12" r="9.5" stroke-opacity="0.28"/></svg>
+  <span id="diagFabLbl" data-i18n="diagFabLbl">診斷中心</span>
+  <span id="diagFabBadge" class="diag-fab-badge hidden"></span>
+</button>
 <script>
   function syncSideNavLabels() {
     const en = typeof state !== 'undefined' && state.lang === 'en';
@@ -8236,8 +9459,10 @@
     const fv = document.getElementById('friendsView');
     const pv = document.getElementById('profileView');
     const rv = document.getElementById('recordsView');
+    const dv = document.getElementById('diagnosticView');
     let active = 'match';
     if (setM && !setM.classList.contains('hidden')) active = 'settings';
+    else if (dv && !dv.classList.contains('hidden')) active = 'diagnostic';
     else if (typeof state !== 'undefined' && state.inspector && state.inspector.active) {
       if (state.inspector.subTab === 'profile' && state.overallTab === 'compare') active = 'compare';
       else active = state.inspector.subTab || 'profile';
@@ -8248,6 +9473,7 @@
     document.querySelectorAll('#sideNavDock .side-nav-btn').forEach(b => {
       b.classList.toggle('active', b.getAttribute('data-nav') === active);
     });
+    if (typeof updateDiagFabStatus === 'function') updateDiagFabStatus();
   }
   function navSelectTab(tab, ev) {
     if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -8290,7 +9516,7 @@
   }
   (function initSideNavObserver() {
     const obs = new MutationObserver(syncSideNavActive);
-    ['settingsModal', 'profileView', 'friendsView', 'recordsView', 'matchView', 'inspectorBar'].forEach(id => {
+    ['settingsModal', 'profileView', 'friendsView', 'recordsView', 'diagnosticView', 'matchView', 'inspectorBar'].forEach(id => {
       const el = document.getElementById(id);
       if (el) obs.observe(el, { attributes: true, attributeFilter: ['class'] });
     });
