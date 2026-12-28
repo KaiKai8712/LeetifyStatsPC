@@ -5041,7 +5041,7 @@ namespace LeetifyStatsPC
                                 {
                                     foreach (string k in matchHistoryAU.Keys)
                                     {
-                                        if (matchUuids.Count >= 25) break;
+                                        if (matchUuids.Count >= 100) break;
                                         if (IsValidUuid(k) && !matchUuids.Contains(k))
                                             matchUuids.Add(k);
                                     }
@@ -5049,7 +5049,7 @@ namespace LeetifyStatsPC
                             }
                             if (matchUuids.Count > 0)
                             {
-                                List<object> resolvedMini = await ResolveMatchIdsAsync(matchUuids.ToArray(), 25);
+                                List<object> resolvedMini = await ResolveMatchIdsAsync(matchUuids.ToArray(), 100);
                                 if (allowLocalSharedFallback)
                                 {
                                     List<object> cachedExtras = FindLocalSharedMatchesForPlayer(sid);
