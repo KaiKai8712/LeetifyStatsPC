@@ -9,22 +9,22 @@
 
 ## Overview
 
-LeetifyStatsPC is a lightweight Windows desktop utility built for Counter-Strike 2 (CS2) players to inspect match analytics, FACEIT-style player cards, two-column career profiles, and personal performance trends from Leetify in a dedicated, customizable interface. By pairing an embedded WebView2 browser with rate-limited data syncing, it displays match scoreboards with official CS2 map icons, retrieves public Aim/Utility (A/U) and profile telemetry, shows Premier/Competitive and FACEIT ranks (current, all-time peak, and estimated), tracks historical trends, and supports Git-free auto or manual updates directly from GitHub Releases.
+LeetifyStatsPC is a lightweight Windows desktop utility built for Counter-Strike 2 (CS2) players to inspect match analytics, FACEIT-style player cards, full-screen two-column career profiles, and personal performance trends from Leetify in a dedicated, customizable interface. By pairing an embedded WebView2 browser with rate-limited data syncing, it displays match scoreboards with official CS2 map icons, retrieves public Aim/Utility (A/U) and profile telemetry, shows Premier/Competitive and FACEIT ranks (current, all-time peak, and estimated), tracks historical trends, and checks for updates on startup without requiring Git or Administrator privileges.
 
 Everything runs **100% locally on your Windows PC**—there is no developer backend server, cloud sync, analytics tracking, or telemetry.
 
 ## Key Features
 
-- **FACEIT-Style Match-Room Player Cards:** Each player row pairs a clickable Steam avatar (with automatic monogram fallback) and a 5-match `W/L` form strip (hover or click to preview recent performance in a popover) with top-right Premier ELO & FACEIT level ring badges, an aligned 5-column metric grid (`RATING`, `K/D/A`, `K/D`, `ADR / HS%`, `AIM / UTIL` with dual mini progress bars), Official Profile A/U/P pill, party stack badges, and a scalable Smurf Index gauge.
-- **FACEIT-Style Two-Column Profile Dashboard:** Click any player's avatar or open **Profile** for a modern two-column view—a left hero avatar sidebar (cover backdrop, `88px` circular avatar, one-click Steam64 copy, Leetify & Steam links, CS2 match & Premier/FACEIT summary cards) paired with a 4-tab main dashboard (`Summary`, `Aim & Util`, `Maps`, `Recent`) featuring an Aim circular gauge ring, gradient ELO hero banner, smooth SVG Recent Performance area chart, Leetify Rating sparkline, and a `3×2` KPI stat grid.
-- **Floating Vertical Pill Navigation & Unified Corners:** A compact, theme-aware upper-right vertical pill dock switches smoothly between **Match**, **Profile**, **Records**, **Friends**, and **Settings**, paired with Discord-style unified rounded corners across panels, cards, buttons, and badges.
-- **Crisp Typography & Live Size Scaling:** Uses `Montserrat` ExtraBold (`tabular-nums`) for numeric stats and hero readouts paired with `Noto Sans TC` Bold for Chinese UI, plus real-time sliders to customize **Text Size** (`85%–130%`), **Data / Numbers Size** (`80%–135%`), and **Smurf Index Size** (`70%–220%`) with an inline live preview card persisted in `prefs.json`.
-- **Historical Performance Terminal:** Interactive line/bar trend charts with MA5 overlay, **Period Skill Telemetry** vs. rank benchmarks, Skill Radar, **Map Breakdown**, and **Match Ledger** for yourself, teammates/opponents, friends, or any player via Steam64 ID or Leetify profile URL.
-- **Deep Theme & Splash Customization:** 6 theme modes (including translucent `Glass` and `Glow Glass`), custom accent and backdrop color pickers, real-time Windows DWM title bar color sync, customizable startup splash animations, and instant Traditional Chinese / English switching.
+- **Full-Screen FACEIT-Style Profile Dashboard:** Open **Profile** from the right navigation dock for a full-screen two-column dashboard—keeping the side navigation dock accessible to switch views anytime. Includes a left hero avatar sidebar (`88px` circular avatar, cover backdrop, copy Steam64, Leetify & Steam links, CS2 match & Premier/FACEIT summary cards) paired with 4 sub-tabs (`Summary`, `Aim & Util`, `Maps`, `Recent`) featuring an Aim gauge ring, gradient ELO hero banner, smooth SVG Recent Performance area chart, Leetify Rating sparkline, and a `3×2` KPI grid.
+- **FACEIT-Style Match-Room Player Cards:** Each player row pairs a clickable Steam avatar (with monogram fallback) and a 5-match `W/L` form strip (hover or click to preview recent performance) with top-right Premier ELO & FACEIT level ring badges, an aligned 5-column metric grid (`RATING`, `K/D/A`, `K/D`, `ADR / HS%`, `AIM / UTIL` with dual mini progress bars), Official Profile A/U/P pill, party stack badges, and a scalable Smurf Index gauge.
+- **Independent Friend Switching (Match / Profile / Records):** Every friend in the **Friends** panel features independent **Match**, **Profile**, and **Records** buttons, while pinning **My Account** right at the top—so you can jump directly into any friend's matches, full-screen profile, or trend history with zero extra banners.
+- **Unified Global Geometry & Rounded-Square Controls:** Consistent corner radii across the entire desktop app (`10px` outer panels, modals, and right navigation dock; `8px` redesigned WinForms top toolbar buttons, nav items, inputs, and inner cards; rounded-square slider thumbs and toggle switches).
+- **Crisp Typography, Live Size Scaling & Full English Mode:** Uses `Montserrat` ExtraBold (`tabular-nums`) for numbers and `Noto Sans TC` Bold for Chinese UI, real-time sliders for **Text Size** (`85%–130%`), **Data / Numbers Size** (`80%–135%`), and **Smurf Index Size** (`70%–220%`) persisted in `prefs.json`, and complete **Traditional Chinese / English** localization across both the dashboard and desktop toolbar.
+- **Startup Update Check & Prompt:** Automatically checks GitHub Releases in the background on launch and prompts you only when a newer release is available. Update controls live cleanly inside `Settings → General & Updates`, working without Git or Administrator rights in standard folders (and requesting UAC elevation automatically only for write-protected directories).
 
 ## Appearance & Customization
 
-Open **Settings** from the floating upper-right pill dock to personalize the interface:
+Open **Settings** from the right navigation dock to personalize the interface:
 
 ### Themes, Window Chrome & Size Scaling (`Settings → Appearance`)
 - **6 Theme Modes:**
@@ -34,10 +34,10 @@ Open **Settings** from the floating upper-right pill dock to personalize the int
   - **Pure Black:** True-black, OLED-friendly minimal theme.
   - **Light Terminal:** Clean, high-contrast light mode.
   - **System:** Automatically follows your Windows light/dark theme setting.
-- **Windows DWM Title Bar Sync:** The native Windows title bar, caption text, and top/bottom toolbars automatically update in real time to match your active theme and Glass background color.
-- **Primary Accent Color:** Pick from 5 quick presets (`#2962FF`, `#089981`, `#F23645`, `#F59E0B`, `#7C3AED`) or any custom hex color via the color picker, with automatic contrast protection so ally/enemy bars and buttons remain clearly legible.
+- **Windows DWM Title Bar Sync:** The native Windows title bar, caption text, and rounded top/bottom toolbar buttons automatically update in real time to match your active theme, accent color, and Glass backdrop.
+- **Primary Accent Color:** Pick from 5 quick presets (`#2962FF`, `#089981`, `#F23645`, `#F59E0B`, `#7C3AED`) or any custom hex color via the color picker, with automatic contrast protection so ally/enemy bars and buttons remain legible.
 - **Glass / Glow Glass Background Tint:** Customize the base backdrop color for Glass themes with 5 presets (`#0B1120` Deep Sea Blue, `#0F0A1F` Aurora Purple, `#071A1A` Forest Teal, `#1C0B16` Neon Berry, `#141418` Graphite) or any custom hex color.
-- **Live Size Sliders & Preview Card:** Independently adjust **Text Size** (`85%–130%`), **Data / Numbers Size** (`80%–135%`), and **Smurf Index Size** (`70%–220%`) with an inline live preview card, one-click reset, and automatic persistence to `prefs.json`.
+- **Live Size Sliders & Preview Card:** Independently adjust **Text Size** (`85%–130%`), **Data / Numbers Size** (`80%–135%`), and **Smurf Index Size** (`70%–220%`) with rounded-square slider controls, an inline live preview card, one-click reset, and automatic persistence to `prefs.json`.
 
 ### Startup Splash Screen (`Settings → Startup Splash`)
 - **Animation Modes:** Choose between **Black & White** (animated `Leetify Stats PC` typography and `WELCOME · username` greeting), **GIF Animation**, **MP4 Video**, or **Off**.
@@ -55,25 +55,17 @@ Open **Settings** from the floating upper-right pill dock to personalize the int
 - Click **Login** to sign in to your own Leetify account inside the embedded browser. Once signed in, your circular Steam avatar appears at the top-left of the toolbar and your latest matches load automatically.
 - To switch accounts or re-authenticate later, open `Settings → General & Updates → Account` and click **Switch Account** or **Re-login Leetify**.
 
-### 3. Navigating Matches & View Modes
-- **Floating Right Pill Nav:** Switch rapidly between **Match**, **Profile**, **Records**, **Friends**, and **Settings** from the compact upper-right dock.
+### 3. Navigating Matches, Profiles & Friends
+- **Floating Right Navigation Dock:** Switch directly between **Match**, **Profile** (full-screen), **Records**, **Friends**, and **Settings** anytime.
+- **Independent Friend Views:** Open **Friends** to jump independently into **Match**, **Profile**, or **Records** for any friend or teammate—or click **My Account** pinned at the top to switch back instantly. While viewing a friend, a compact account chip in the top header lets you switch again with one click.
 - **Match Selector:** Use the frosted-glass match picker in the top bar (showing official CS2 map icons, timestamps, and `WIN` / `LOSS` / `DRAW` tags) or the right-rail **Recent Matches** list to switch matches.
-- **View Modes (Top-Right):**
-  - **Stats:** Full-width analytics dashboard.
-  - **50/50 Split:** Analytics dashboard on the left, live Leetify web view on the right.
-  - **Web:** Full-width embedded Leetify browser.
-- **Toolbar Actions:** Click **Fetch A/U** to trigger an on-demand Aim/Utility & profile lookup for players in the current match, or use the refresh button to re-sync match data.
+- **View Modes (Top-Right):** Switch between **Stats** (full-width dashboard), **50/50 Split**, and **Web** (embedded Leetify browser).
 
-### 4. Inspecting Players, Profiles & Historical Records
-- **Quick Hover Popover & In-App Profile:** Hover or click any player's 5-dot `W/L` form strip to preview cached win rate, A/U/P ratings, and last 5 matches. Click a player's avatar (or **Profile**) to open the full two-column FACEIT-style career dashboard.
-- **Instant Profile Split:** Click any player's name on the scoreboard to open **50/50 Split** mode with their live Leetify profile on the right.
-- **My Records & All-Player History:** Open **Records** (or click **History** on any player card, or search any saved Friend, Steam64 ID, or Leetify profile URL) to inspect trend charts, **Period Skill Telemetry**, Skill Radar, **Map Breakdown**, and **Match Ledger** across **Match** or **Days** windows (`1D` / `5M` / `10M` / `25M` / `100M` / `All Time`).
-
-### 5. Auto-Sync, Language, API Key & Updates (`Settings → General & Updates`)
+### 4. Auto-Sync, Language, API Key & Updates (`Settings → General & Updates`)
 - **Background Auto-Sync:** Toggle **Auto-fetch MatchStats** on or off and adjust the refresh interval slider between **1 and 30 minutes** (default: 3 minutes). Auto-sync pauses automatically in **50/50 Split** or **Web** mode and resumes when returning to **Stats** mode.
-- **Language:** Switch between **繁體中文 (Traditional Chinese)** and **English** instantly without restarting.
+- **Language:** Switch between **繁體中文 (Traditional Chinese)** and **English** (full English across toolbar, status messages, cards, charts, profiles, and settings).
 - **Leetify API Key (Optional):** Paste your personal Leetify API Key (or click **Get Free Key** to open Leetify's developer page) to improve public API reliability.
-- **Git-Free GitHub Updates:** Toggle **Auto-update on startup** to check GitHub Releases automatically on launch, or use **Check for Updates** / **Update Now & Restart** manually—no Git installation required. Updating preserves all local personal files (`session.json`, `prefs.json`, `cache_*.json`, `WebView2Data`, and custom media).
+- **Git-Free & Non-Admin GitHub Updates:** The app automatically checks GitHub Releases on startup and prompts you only when a new release is detected. Enable **Auto-update from GitHub on startup** to install automatically, or use **Check for Updates** / **Update Now & Restart** / **View Release** inside Settings. Updating preserves all local files (`session.json`, `prefs.json`, `cache_*.json`, `WebView2Data`, and custom media).
 - **Local Rebuilding:** After editing `src/LeetifyStatsPC.cs`, run `src/rebuild_LeetifyStatsPC.bat` to recompile `LeetifyStatsPC.exe` locally.
 
 ## What's Included
@@ -91,15 +83,14 @@ The clean release package (`aa_Download_This_LeetifyStatsPC.zip`) contains only 
 
 ## Technical Implementation
 
-- **Desktop Architecture (C# WinForms + WebView2):** Built as a single-file C# WinForms application (`LeetifyStatsPC.cs`) using a `SplitContainer` and WebView2 instances sharing a single `CoreWebView2Environment` to host `dashboard.html` and the embedded Leetify view, with Windows DWM (`DwmSetWindowAttribute`) title bar and caption color syncing and a native `prefs.json` persistence bridge.
+- **Desktop Architecture (C# WinForms + WebView2):** Single-file C# WinForms application (`LeetifyStatsPC.cs`) with custom anti-aliased rounded toolbar buttons, a `SplitContainer` sharing a single `CoreWebView2Environment` to host `dashboard.html` and the embedded Leetify view, Windows DWM (`DwmSetWindowAttribute`) title bar syncing, and a native `prefs.json` persistence bridge.
 - **Public API & Client-Side Page Parsing:**
   - Queries the Leetify Public API (`api-public.cs-prod.leetify.com`) via `HttpClient` for base match and player statistics.
   - Reads publicly visible profile summary metrics (such as Aim/Utility ratings) already accessible within the user's own local browser session—without bypassing authentication, paywalls, or anti-bot protections.
 - **Rate Limiting & Local Caching (Server-Friendly Design):**
   - Enforces strict concurrency limits (`SemaphoreSlim`) and minimum request spacing (`>= 650ms` for Public API requests, `>= 2.6s` for profile page reads), along with automatic cooldown backoff on rate limits.
   - Persists match and player data locally in JSON (24-hour TTL for valid profiles, 6-hour negative cache for private profiles) to avoid redundant network requests.
-- **Sync Scheduling:** Uses a WinForms `Timer` driven by the user's configured sync interval, automatically pausing in Split/Web views and resuming in Stats view.
-- **GitHub Update Mechanism:** Queries the GitHub Releases API for `KaiKai8712/LeetifyStatsPC` (`releases/latest`) without requiring a local Git installation, safely replacing program files while preserving all local user data.
+- **Non-Admin GitHub Updater:** Checks `releases/latest` on startup, verifies folder write permissions (running silently without Admin in standard folders and prompting UAC only in write-protected directories), extracts with `ZipFile.ExtractToDirectory`, safely handles locked executables via retry/rename, skips identical WebView2 DLLs, and preserves all local user data.
 
 ## Legal Notice & Disclaimer
 
