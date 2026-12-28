@@ -415,7 +415,7 @@ fn create_dash_webview(hwnd: HWND, env: ICoreWebView2Environment, shared: Shared
             let st_m = shared.clone();
             let api_m = api.clone();
             let tx_m = tx.clone();
-            let mut token = 0i64;
+            let mut token = std::mem::zeroed();
             let msg_handler = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()); };
                 let mut pw = windows::core::PWSTR::null();
@@ -456,7 +456,7 @@ fn create_leetify_webview(hwnd: HWND, env: ICoreWebView2Environment, shared: Sha
             let Some(ctrl) = ctrl else { return Ok(()); };
             let Ok(wv) = ctrl.CoreWebView2() else { return Ok(()); };
 
-            let mut tok1 = 0i64;
+            let mut tok1 = std::mem::zeroed();
             let st_nav = shared.clone();
             let tx_nav = tx.clone();
             let nav_handler = NavigationCompletedEventHandler::create(Box::new(move |sender, _| {
@@ -517,7 +517,7 @@ fn create_leetify_webview(hwnd: HWND, env: ICoreWebView2Environment, shared: Sha
             }));
             let _ = wv.add_NavigationCompleted(&nav_handler, &mut tok1);
 
-            let mut tok2 = 0i64;
+            let mut tok2 = std::mem::zeroed();
             let st_wm = shared.clone();
             let tx_wm = tx.clone();
             let wm_handler = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
@@ -585,7 +585,7 @@ fn create_scraper_webview(hwnd: HWND, env: ICoreWebView2Environment, shared: Sha
                 let _ = settings.SetIsStatusBarEnabled(false);
             }
 
-            let mut tok = 0i64;
+            let mut tok = std::mem::zeroed();
             let tx_nav = tx.clone();
             let nav_handler = NavigationCompletedEventHandler::create(Box::new(move |sender, _| {
                 let Some(wv2) = sender else { return Ok(()); };
