@@ -11,7 +11,7 @@
 
 LeetifyStatsPC is a lightweight Windows desktop utility built for Counter-Strike 2 (CS2) players to inspect match analytics, FACEIT-style player cards, full-screen two-column career profiles, and multi-source player insights from **Leetify**, **csst.at**, **CSTracker**, and **SCOPE.GG** in one dedicated, customizable interface.
 
-By pairing an embedded WebView2 browser with rate-limited API syncing, non-admin CS2 Game State Integration (GSI), and a SHA-256 aware GitHub updater, it delivers OP.GG / SCOPE.GG / Tracker.gg style analytics, an isolated full-screen Player Inspector, standalone Friends management, and optional system-tray notifications — all running **100% locally on your Windows PC** with no developer backend server, cloud sync, or telemetry.
+By pairing an embedded WebView2 browser with rate-limited API syncing, non-admin CS2 Game State Integration (GSI), and a SHA-256 aware GitHub updater, it delivers rich match and career analytics, an isolated full-screen Player Inspector, standalone Friends management, and optional system-tray notifications — all running **100% locally on your Windows PC** with no developer backend server, cloud sync, or telemetry.
 
 ## Key Features
 
@@ -27,7 +27,7 @@ By pairing an embedded WebView2 browser with rate-limited API syncing, non-admin
   - Profile Summary features a **Multi-Source Rank & Stats Blend** matrix card showing each platform alongside the weighted **Blended Result**.
 
 ### Match & Career Analytics
-- **OP.GG Style Match Score & Badges:** Calculates `0.0–10.0` **OP Score** and `#1–#10` lobby ranking with winning-team **MVP** (gold) and losing-team **ACE** (purple) badges, plus an **OP Score** sort button.
+- **Match Impact Score (OP Score) & MVP / ACE Badges:** Calculates `0.0–10.0` **OP Score** and `#1–#10` lobby ranking with winning-team **MVP** (gold) and losing-team **ACE** (purple) badges, plus an **OP Score** sort button.
 - **VAC & Platform Ban Tracker:** Highlights players with recorded VAC, Steam, FACEIT, or external platform bans across player cards, match verdicts, match picker items, and Profile views.
 - **Encounter Counter & Custom Player Tags / Notes:** Automatically counts how many cached matches you have played *with* or *against* each player, paired with a customizable **Tag & Note** modal (persisted in `prefs.json`).
 - **Compact Player Cards with Expandable Telemetry Drawer:** Click any player card's **`▾`** button to reveal detailed match telemetry (`Preaim`, `TTD`, `Spotted%`, `Spray%`, `CS%`, `Flash`, `HE Avg`, `Trade%`) and quick action links.
