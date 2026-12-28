@@ -1,0 +1,11 @@
+{
+    "steam64":  "76561198000000001",
+    "userName":  "DemoPlayer",
+    "apiKey":  "",
+    "lang":  "zh",
+    "autoSync":  false,
+    "syncIntervalMin":  3,
+    "autoUpdate":  false,
+    "minimizeToTray":  false,
+    "matchNotifyEnabled":  false
+}
