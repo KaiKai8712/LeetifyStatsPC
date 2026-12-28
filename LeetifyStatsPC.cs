@@ -1756,22 +1756,49 @@ namespace LeetifyStatsPC
                 bool force = GetBool(msg, "force", false);
                 if (!string.IsNullOrEmpty(sid))
                 {
-                    Dictionary<string, object> prof = await FetchProfilePacedAsync(sid, force);
-                    if (force || !ProfileHasAU(prof) || !ProfileHasRichWebStats(prof))
+                    Dictionary<string, object> cached = GetCachedProfile(sid);
+                    if (!force && cached != null)
                     {
-                        int rem;
-                        if (!IsRateLimited(out rem))
+                        PostToDash(new Dictionary<string, object>
                         {
-                            Dictionary<string, object> scraped = await ScrapeSingleOfficialProfileAsync(sid, CancellationToken.None);
-                            if (scraped != null) prof = GetCachedProfile(sid) ?? scraped;
-                        }
+                            { "type", "overallProfileLoaded" },
+                            { "steam64", sid },
+                            { "profile", cached }
+                        });
                     }
-                    PostToDash(new Dictionary<string, object>
+
+                    bool needsFetch = force || cached == null || !ProfileHasAU(cached) || !ProfileHasRichWebStats(cached);
+                    if (needsFetch)
                     {
-                        { "type", "overallProfileLoaded" },
-                        { "steam64", sid },
-                        { "profile", prof }
-                    });
+                        string targetSid = sid;
+                        bool forceFetch = force;
+                        var _bgProf = Task.Run(async delegate
+                        {
+                            try
+                            {
+                                Dictionary<string, object> prof = await FetchProfilePacedAsync(targetSid, forceFetch);
+                                if (forceFetch || !ProfileHasAU(prof) || !ProfileHasRichWebStats(prof))
+                                {
+                                    int rem;
+                                    if (!IsRateLimited(out rem))
+                                    {
+                                        Dictionary<string, object> scraped = await ScrapeSingleOfficialProfileAsync(targetSid, CancellationToken.None);
+                                        if (scraped != null) prof = GetCachedProfile(targetSid) ?? scraped;
+                                    }
+                                }
+                                if (prof != null)
+                                {
+                                    PostToDash(new Dictionary<string, object>
+                                    {
+                                        { "type", "overallProfileLoaded" },
+                                        { "steam64", targetSid },
+                                        { "profile", prof }
+                                    });
+                                }
+                            }
+                            catch { }
+                        });
+                    }
                 }
             }
             else if (action == "setLang")
