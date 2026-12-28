@@ -104,8 +104,9 @@ This app has **no developer backend server or telemetry**. All data stays locall
 
 - **Local files:** `session.json`, `prefs.json`, `cache_*.json` (match/profile caches), and `WebView2Data/` (embedded browser storage). Nothing is uploaded to any developer-controlled server.
 - **Plain-text `session.json` notice:** `session.json` is stored in **plain-text JSON** on disk and includes your `steam64` ID, UI preferences, and optional Leetify `apiKey` (if entered). **Do not share your entire app folder or `session.json` with others.**
-- **Authentication:** Login happens directly against the official Leetify website inside the embedded **Microsoft Edge WebView2** control. This app **never handles, reads, or stores your Steam password**.
-- **Updates & Integrity:** Updates are fetched from the GitHub Releases API and compared against local `dashboard.html` and `LeetifyStatsPC.exe` SHA-256 hashes.
+- **No Built-In API Key:** This app does not bundle any hardcoded Leetify API key. Basic profiles and recent matches work without a key via public web endpoints; you may optionally enter your own free Leetify API key for extended match history, stored only locally in `session.json`.
+- **Authentication & In-Memory Bearer Token:** Login happens directly against the official Leetify website inside the embedded **Microsoft Edge WebView2** control. This app **never handles, reads, or stores your Steam password**. After sign-in, the app temporarily holds the `Authorization: Bearer` token issued by Leetify **in memory only** to call `api.cs-prod.leetify.com` and sync your own data. It is **never written to disk**, **never sent to any server other than Leetify**, and is cleared on app exit or account switch.
+- **Updates & Integrity:** Updates are fetched from the GitHub Releases API, extracted to a temp folder, and SHA-256 verified (`LeetifyStatsPC.exe` and `dashboard.html`) against the release `digest` before any existing files are overwritten. Any mismatch or missing digest aborts the update and deletes temp files.
 
 ---
 
