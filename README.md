@@ -60,6 +60,7 @@ Open **Settings** from the right navigation dock to personalize the interface:
 3. **Multi-Source Blending:** Open your own Profile or any saved friend's Profile to trigger automatic `csst.at` enrichment. You can also click any source pill (`csst.at`, `CSTracker`, `SCOPE.GG`) to open it in the right 50/50 split pane and import additional stats.
 4. **Enable CS2 Live GSI (Optional):** Open `Settings → General & Updates → CS2 Official Game State Integration (GSI)`, click **Auto-Install CS2 GSI Config**, and restart CS2.
 5. **Share Esports PNG Cards:** Click **Share PNG** on the Match or Profile header, then press `Ctrl+V` in Discord or any messenger.
+6. **In-App Updates (`Settings → General & Updates`):** You can check for updates, click **Update Now & Restart**, or enable **Auto-update from GitHub on startup** directly inside **Settings** — no Git or Administrator privileges required in standard folders (UAC prompt appears automatically only in write-protected folders), and all local logins, preferences, caches, and custom splash media are preserved.
 
 ### Clean Package Contents (Zero Personal Data)
 
