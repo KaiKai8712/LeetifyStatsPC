@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -114,7 +114,36 @@ namespace LeetifyStatsPC
         private List<object> friendMatches = new List<object>();
         private string viewingFriendSid = "";
         private string viewingFriendName = "";
+        private bool friendMatchesSharedOnly = false;
         private int currentMatchIndex = 0;
+
+        private class PlayerMatchesResult
+        {
+            public List<object> Matches = new List<object>();
+            public bool SharedLocalOnly = false;
+        }
+
+        private static readonly Regex UuidRegex = new Regex(@"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", RegexOptions.Compiled);
+
+        private static bool IsValidUuid(string s)
+        {
+            return !string.IsNullOrEmpty(s) && UuidRegex.IsMatch(s.Trim());
+        }
+
+        private static string GetMatchId(Dictionary<string, object> m)
+        {
+            if (m == null) return "";
+            string id = GetStr(m, "id");
+            if (string.IsNullOrEmpty(id)) id = GetStr(m, "match_id");
+            if (string.IsNullOrEmpty(id)) id = GetStr(m, "gameId");
+            return id ?? "";
+        }
+
+        private static object[] GetMatchStatsArray(Dictionary<string, object> m)
+        {
+            if (m == null) return null;
+            return GetArray(m, "stats") ?? GetArray(m, "player_stats") ?? GetArray(m, "playerStats");
+        }
 
         // Maps lowercase player name -> steam64_id for current match (so .inner DOM blocks without href still match!)
         private Dictionary<string, string> currentMatchNameToSid = new Dictionary<string, string>();
@@ -1737,15 +1766,17 @@ namespace LeetifyStatsPC
                 string fSid = ExtractSteam64FromText(GetStr(msg, "steam64"));
                 string fName = GetStr(msg, "name");
                 bool force = GetBool(msg, "force", false);
+                bool silent = GetBool(msg, "silent", false);
                 if (!string.IsNullOrEmpty(fSid))
                 {
-                    await SyncFriendAsync(fSid, fName, force);
+                    await SyncFriendAsync(fSid, fName, force, silent);
                 }
             }
             else if (action == "exitFriendView")
             {
                 viewingFriendSid = "";
                 viewingFriendName = "";
+                friendMatchesSharedOnly = false;
                 currentMatchIndex = 0;
                 PushDataToDash();
             }
@@ -2460,12 +2491,14 @@ namespace LeetifyStatsPC
             isSyncing = true;
             viewingFriendSid = "";
             viewingFriendName = "";
+            friendMatchesSharedOnly = false;
             PostToDash(new Dictionary<string, object> { { "type", "loading" }, { "text", "正在同步最新對局（零爆量防限流模式）..." } });
             SetStatus("正在同步 " + currentSteam64 + " 的最新對局...");
 
             try
             {
-                List<object> matches = await FetchPlayerMatchesAsync(currentSteam64);
+                PlayerMatchesResult mRes = await FetchPlayerMatchesExAsync(currentSteam64, true);
+                List<object> matches = mRes != null ? mRes.Matches : new List<object>();
                 if (matches == null || matches.Count == 0)
                 {
                     int rem;
@@ -2502,30 +2535,87 @@ namespace LeetifyStatsPC
             }
         }
 
-        private async Task SyncFriendAsync(string friendSid, string friendName, bool force)
+        private async Task SyncFriendAsync(string friendSid, string friendName, bool force, bool silent)
         {
-            viewingFriendSid = friendSid;
-            viewingFriendName = friendName;
-            PostToDash(new Dictionary<string, object> { { "type", "loading" }, { "text", "正在讀取好友最近對局..." } });
+            string prevSid = viewingFriendSid;
+            string prevName = viewingFriendName;
+            if (!silent)
+            {
+                PostToDash(new Dictionary<string, object> { { "type", "loading" }, { "text", "正在讀取好友最近對局..." } });
+            }
             try
             {
-                List<object> matches = await FetchPlayerMatchesAsync(friendSid);
-                if (matches == null || matches.Count == 0)
+                PlayerMatchesResult res = await FetchPlayerMatchesExAsync(friendSid, true);
+                if (res == null || res.Matches == null || res.Matches.Count == 0)
                 {
-                    PostToDash(new Dictionary<string, object> { { "type", "error" }, { "text", "此好友目前無可讀取的近期對局（或暫時受限流影響）。" } });
+                    if (!silent)
+                    {
+                        PostToDash(new Dictionary<string, object>
+                        {
+                            { "type", "error" },
+                            { "text", "查無此玩家的公開對局紀錄（該玩家未註冊 Leetify 或設為私人，且本機無共同對局快取）。" },
+                            { "revertFriend", true },
+                            { "prevFriendSteam64", prevSid },
+                            { "prevFriendName", prevName }
+                        });
+                    }
                     return;
                 }
-                Dictionary<string, object> fProf = await FetchProfilePacedAsync(friendSid, false);
-                if (string.IsNullOrEmpty(viewingFriendName))
-                    viewingFriendName = GetStr(fProf, "name");
 
-                friendMatches = matches;
+                string resolvedName = friendName;
+                if (string.IsNullOrEmpty(resolvedName))
+                {
+                    Dictionary<string, object> cachedProf = GetCachedProfile(friendSid);
+                    resolvedName = GetStr(cachedProf, "name");
+                }
+                if (string.IsNullOrEmpty(resolvedName))
+                {
+                    Dictionary<string, object> firstM = res.Matches[0] as Dictionary<string, object>;
+                    object[] stArr = GetMatchStatsArray(firstM);
+                    if (stArr != null)
+                    {
+                        foreach (object item in stArr)
+                        {
+                            Dictionary<string, object> p = item as Dictionary<string, object>;
+                            if (p == null) continue;
+                            string psid = GetStr(p, "steam64_id");
+                            if (string.IsNullOrEmpty(psid)) psid = GetStr(p, "steam64Id");
+                            if (string.IsNullOrEmpty(psid)) psid = GetStr(p, "steam_id");
+                            if (string.Equals(psid, friendSid, StringComparison.OrdinalIgnoreCase))
+                            {
+                                resolvedName = GetStr(p, "name");
+                                if (string.IsNullOrEmpty(resolvedName)) resolvedName = GetStr(p, "username");
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (string.IsNullOrEmpty(resolvedName))
+                {
+                    Dictionary<string, object> fProf = await FetchProfilePacedAsync(friendSid, false);
+                    resolvedName = GetStr(fProf, "name");
+                }
+
+                viewingFriendSid = friendSid;
+                viewingFriendName = resolvedName ?? "";
+                friendMatches = res.Matches;
+                friendMatchesSharedOnly = res.SharedLocalOnly;
                 currentMatchIndex = 0;
                 await LoadAndDisplayMatchAsync(friendMatches, 0, false);
             }
             catch (Exception ex)
             {
-                PostToDash(new Dictionary<string, object> { { "type", "error" }, { "text", "讀取好友對局失敗：" + ex.Message } });
+                if (!silent)
+                {
+                    PostToDash(new Dictionary<string, object>
+                    {
+                        { "type", "error" },
+                        { "text", "讀取好友對局失敗：" + ex.Message },
+                        { "revertFriend", true },
+                        { "prevFriendSteam64", prevSid },
+                        { "prevFriendName", prevName }
+                    });
+                }
             }
         }
 
@@ -2537,12 +2627,15 @@ namespace LeetifyStatsPC
             Dictionary<string, object> m = list[idx] as Dictionary<string, object>;
             if (m == null) return;
 
-            string mid = GetStr(m, "id");
-            if (string.IsNullOrEmpty(mid)) mid = GetStr(m, "match_id");
+            string mid = GetMatchId(m);
             currentMatchId = mid;
             if (autoSweepCts != null) { try { autoSweepCts.Cancel(); } catch { } }
 
-            if (!string.IsNullOrEmpty(mid))
+            object[] existingStats = GetMatchStatsArray(m);
+            bool hasFullStats = existingStats != null && existingStats.Length > 0;
+            bool isUuid = IsValidUuid(mid);
+
+            if (isUuid && (!hasFullStats || forceMatchReload))
             {
                 Dictionary<string, object> details = await FetchMatchDetailsAsync(mid, forceMatchReload);
                 if (details != null)
@@ -2550,13 +2643,13 @@ namespace LeetifyStatsPC
                     list[idx] = details;
                     m = details;
                 }
+            }
 
-                if (leetifyReady && webLeetify.CoreWebView2 != null && !isLoggingInMode)
-                {
-                    string targetUrl = LEETIFY_MATCH_BASE + mid + "/overview";
-                    webLeetify.CoreWebView2.Navigate(targetUrl);
-                    StartMatchTableDomScraper();
-                }
+            if (isUuid && leetifyReady && webLeetify.CoreWebView2 != null && !isLoggingInMode)
+            {
+                string targetUrl = LEETIFY_MATCH_BASE + mid + "/overview";
+                webLeetify.CoreWebView2.Navigate(targetUrl);
+                StartMatchTableDomScraper();
             }
 
             RebuildNameToSidMap(m);
@@ -3173,8 +3266,147 @@ namespace LeetifyStatsPC
             return merged;
         }
 
+        private List<object> FindLocalSharedMatchesForPlayer(string sid)
+        {
+            List<object> found = new List<object>();
+            if (string.IsNullOrEmpty(sid)) return found;
+
+            List<Dictionary<string, object>> pool = new List<Dictionary<string, object>>();
+            HashSet<string> seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            Action<Dictionary<string, object>> addCandidate = delegate(Dictionary<string, object> m)
+            {
+                if (m == null) return;
+                string mid = GetMatchId(m);
+                if (!string.IsNullOrEmpty(mid))
+                {
+                    if (!seenIds.Add(mid)) return;
+                }
+                pool.Add(m);
+            };
+
+            if (currentMatches != null)
+            {
+                for (int i = 0; i < currentMatches.Count; i++)
+                {
+                    addCandidate(currentMatches[i] as Dictionary<string, object>);
+                }
+            }
+            lock (cacheLock)
+            {
+                foreach (Dictionary<string, object> cm in matchCache.Values)
+                {
+                    addCandidate(cm);
+                }
+            }
+
+            for (int i = 0; i < pool.Count; i++)
+            {
+                Dictionary<string, object> m = pool[i];
+                object[] stats = GetMatchStatsArray(m);
+                if (stats == null || stats.Length == 0) continue;
+                bool matched = false;
+                for (int j = 0; j < stats.Length; j++)
+                {
+                    Dictionary<string, object> p = stats[j] as Dictionary<string, object>;
+                    if (p == null) continue;
+                    string psid = GetStr(p, "steam64_id");
+                    if (string.IsNullOrEmpty(psid)) psid = GetStr(p, "steam64Id");
+                    if (string.IsNullOrEmpty(psid)) psid = GetStr(p, "steam_id");
+                    if (string.Equals(psid, sid, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matched = true;
+                        break;
+                    }
+                }
+                if (matched) found.Add(m);
+            }
+
+            found.Sort(delegate(object a, object b)
+            {
+                Dictionary<string, object> da = a as Dictionary<string, object>;
+                Dictionary<string, object> db = b as Dictionary<string, object>;
+                string fa = GetStr(da, "finished_at");
+                if (string.IsNullOrEmpty(fa)) fa = GetStr(da, "finishedAt");
+                if (string.IsNullOrEmpty(fa)) fa = GetStr(da, "game_finished_at");
+                string fb = GetStr(db, "finished_at");
+                if (string.IsNullOrEmpty(fb)) fb = GetStr(db, "finishedAt");
+                if (string.IsNullOrEmpty(fb)) fb = GetStr(db, "game_finished_at");
+                if (string.IsNullOrEmpty(fa) && string.IsNullOrEmpty(fb)) return 0;
+                if (string.IsNullOrEmpty(fa)) return 1;
+                if (string.IsNullOrEmpty(fb)) return -1;
+                return string.Compare(fb, fa, StringComparison.Ordinal);
+            });
+
+            return found;
+        }
+
+        private async Task<List<object>> ResolveMatchIdsAsync(object[] gameIds, int maxCount)
+        {
+            List<object> resolved = new List<object>();
+            if (gameIds == null || gameIds.Length == 0) return resolved;
+
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < gameIds.Length && resolved.Count < maxCount; i++)
+            {
+                string gid = gameIds[i] != null ? gameIds[i].ToString().Trim() : "";
+                if (!IsValidUuid(gid) || !seen.Add(gid)) continue;
+
+                Dictionary<string, object> cachedMatch = null;
+                lock (cacheLock)
+                {
+                    if (matchCache.ContainsKey(gid)) cachedMatch = matchCache[gid];
+                }
+                if (cachedMatch != null)
+                {
+                    resolved.Add(cachedMatch);
+                    continue;
+                }
+
+                Dictionary<string, object> fetched = await FetchMatchDetailsAsync(gid, false);
+                if (fetched != null)
+                {
+                    resolved.Add(fetched);
+                }
+            }
+            return resolved;
+        }
+
+        private List<object> FilterUsableMatches(object[] arr)
+        {
+            List<object> usable = new List<object>();
+            if (arr == null || arr.Length == 0) return usable;
+            for (int i = 0; i < arr.Length; i++)
+            {
+                Dictionary<string, object> m = arr[i] as Dictionary<string, object>;
+                if (m == null) continue;
+                object[] st = GetMatchStatsArray(m);
+                if (st != null && st.Length > 0)
+                {
+                    usable.Add(m);
+                    continue;
+                }
+                string mid = GetMatchId(m);
+                if (IsValidUuid(mid))
+                {
+                    usable.Add(m);
+                }
+            }
+            return usable;
+        }
+
         private async Task<List<object>> FetchPlayerMatchesAsync(string sid)
         {
+            PlayerMatchesResult res = await FetchPlayerMatchesExAsync(sid, true);
+            return res != null ? res.Matches : new List<object>();
+        }
+
+        private async Task<PlayerMatchesResult> FetchPlayerMatchesExAsync(string sid, bool allowLocalSharedFallback)
+        {
+            PlayerMatchesResult result = new PlayerMatchesResult();
+            if (string.IsNullOrEmpty(sid)) return result;
+
+            // 1. Public API (/v3/profile/matches)
             string body = await HttpGetPublicPacedAsync(PUBLIC_API + "/v3/profile/matches?steam64_id=" + Uri.EscapeDataString(sid));
             if (!string.IsNullOrEmpty(body))
             {
@@ -3182,24 +3414,106 @@ namespace LeetifyStatsPC
                 {
                     object parsed = jss.DeserializeObject(body);
                     object[] arr = parsed as object[];
-                    if (arr != null && arr.Length > 0) return arr.ToList();
+                    if (arr != null && arr.Length > 0)
+                    {
+                        result.Matches = arr.ToList();
+                        result.SharedLocalOnly = false;
+                        return result;
+                    }
                     Dictionary<string, object> dict = parsed as Dictionary<string, object>;
                     if (dict != null)
                     {
                         object[] mArr = GetArray(dict, "matches") ?? GetArray(dict, "games");
-                        if (mArr != null && mArr.Length > 0) return mArr.ToList();
+                        if (mArr != null && mArr.Length > 0)
+                        {
+                            result.Matches = mArr.ToList();
+                            result.SharedLocalOnly = false;
+                            return result;
+                        }
                     }
                 }
                 catch { }
             }
 
+            // 2. Authenticated internal web API (api.cs-prod.leetify.com/api/profile/id/<sid>)
+            if (!string.IsNullOrEmpty(capturedBearerToken))
+            {
+                string intBody = await HttpGetInternalAuthedAsync("https://api.cs-prod.leetify.com/api/profile/id/" + Uri.EscapeDataString(sid));
+                if (!string.IsNullOrEmpty(intBody))
+                {
+                    try
+                    {
+                        Dictionary<string, object> intDict = jss.DeserializeObject(intBody) as Dictionary<string, object>;
+                        if (intDict != null)
+                        {
+                            Dictionary<string, object> parsedProf = TryParseOfficialProfilePayload(intBody);
+                            if (parsedProf != null) MergeIntoProfileCache(sid, parsedProf, false);
+
+                            object[] gamesArr = GetArray(intDict, "games") ?? GetArray(intDict, "matches");
+                            List<object> usableGames = FilterUsableMatches(gamesArr);
+                            if (usableGames.Count > 0)
+                            {
+                                result.Matches = usableGames;
+                                result.SharedLocalOnly = false;
+                                return result;
+                            }
+
+                            object[] gids = GetArray(intDict, "gameIds");
+                            if (gids != null && gids.Length > 0)
+                            {
+                                List<object> resolvedGids = await ResolveMatchIdsAsync(gids, 8);
+                                if (resolvedGids.Count > 0)
+                                {
+                                    result.Matches = resolvedGids;
+                                    result.SharedLocalOnly = false;
+                                    return result;
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            // 3. Cached profile (UUID-backed entries or full match objects only; skip non-UUID anonymized mini-profile IDs)
             Dictionary<string, object> prof = GetCachedProfile(sid);
             if (prof != null)
             {
                 object[] rm = GetArray(prof, "recent_matches") ?? GetArray(prof, "games");
-                if (rm != null && rm.Length > 0) return rm.ToList();
+                List<object> usableCached = FilterUsableMatches(rm);
+                if (usableCached.Count > 0)
+                {
+                    result.Matches = usableCached;
+                    result.SharedLocalOnly = false;
+                    return result;
+                }
+
+                object[] cachedGids = GetArray(prof, "gameIds");
+                if (cachedGids != null && cachedGids.Length > 0)
+                {
+                    List<object> resolvedCached = await ResolveMatchIdsAsync(cachedGids, 8);
+                    if (resolvedCached.Count > 0)
+                    {
+                        result.Matches = resolvedCached;
+                        result.SharedLocalOnly = false;
+                        return result;
+                    }
+                }
             }
-            return new List<object>();
+
+            // 4. Local shared matches fallback (currentMatches + matchCache)
+            if (allowLocalSharedFallback)
+            {
+                List<object> shared = FindLocalSharedMatchesForPlayer(sid);
+                if (shared.Count > 0)
+                {
+                    result.Matches = shared;
+                    result.SharedLocalOnly = true;
+                    return result;
+                }
+            }
+
+            return result;
         }
 
         private async Task<Dictionary<string, object>> FetchMatchDetailsAsync(string mid, bool force)
@@ -3250,6 +3564,63 @@ namespace LeetifyStatsPC
                 {
                     if (!string.IsNullOrEmpty(currentApiKey))
                         req.Headers.TryAddWithoutValidation("_leetify_key", currentApiKey);
+                    using (HttpResponseMessage resp = await http.SendAsync(req))
+                    {
+                        if ((int)resp.StatusCode == 429)
+                        {
+                            int retrySec = 60;
+                            try
+                            {
+                                IEnumerable<string> vals;
+                                if (resp.Headers.TryGetValues("Retry-After", out vals))
+                                {
+                                    int parsed;
+                                    if (int.TryParse(vals.FirstOrDefault(), out parsed)) retrySec = parsed;
+                                }
+                            }
+                            catch { }
+                            TriggerRateLimit(retrySec);
+                            return "";
+                        }
+                        if (!resp.IsSuccessStatusCode) return "";
+                        return await resp.Content.ReadAsStringAsync();
+                    }
+                }
+            }
+            catch
+            {
+                return "";
+            }
+            finally
+            {
+                apiGate.Release();
+            }
+        }
+
+        private async Task<string> HttpGetInternalAuthedAsync(string url)
+        {
+            if (string.IsNullOrEmpty(capturedBearerToken)) return "";
+            int rem;
+            if (IsRateLimited(out rem)) return "";
+
+            await apiGate.WaitAsync();
+            try
+            {
+                if (IsRateLimited(out rem)) return "";
+
+                double sinceMs = (DateTime.UtcNow - lastApiCallUtc).TotalMilliseconds;
+                if (sinceMs < API_MIN_GAP_MS)
+                {
+                    await Task.Delay((int)(API_MIN_GAP_MS - sinceMs));
+                }
+                lastApiCallUtc = DateTime.UtcNow;
+
+                using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, url))
+                {
+                    string tok = capturedBearerToken.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+                        ? capturedBearerToken
+                        : ("Bearer " + capturedBearerToken);
+                    req.Headers.TryAddWithoutValidation("Authorization", tok);
                     using (HttpResponseMessage resp = await http.SendAsync(req))
                     {
                         if ((int)resp.StatusCode == 429)
@@ -3487,6 +3858,7 @@ namespace LeetifyStatsPC
                 { "lang", currentLang },
                 { "viewingFriendSteam64", viewingFriendSid },
                 { "viewingFriendName", viewingFriendName },
+                { "friendMatchesSharedOnly", !string.IsNullOrEmpty(viewingFriendSid) && friendMatchesSharedOnly },
                 { "matches", activeMatches },
                 { "profiles", profsCopy },
                 { "matchAU", auCopy },
@@ -3505,7 +3877,19 @@ namespace LeetifyStatsPC
             }
             try
             {
-                string json = jss.Serialize(payload);
+                Dictionary<string, object> outPayload = payload;
+                if (currentLang == "en" && payload != null && payload.ContainsKey("type") && payload.ContainsKey("text"))
+                {
+                    string tp = payload["type"] as string;
+                    string tx = payload["text"] as string;
+                    if (!string.IsNullOrEmpty(tx) &&
+                        (tp == "error" || tp == "loading" || tp == "status" || tp == "scrapeStatus"))
+                    {
+                        outPayload = new Dictionary<string, object>(payload);
+                        outPayload["text"] = TranslateStatusToEn(tx);
+                    }
+                }
+                string json = jss.Serialize(outPayload);
                 webDash.CoreWebView2.PostWebMessageAsJson(json);
             }
             catch { }
@@ -3516,6 +3900,19 @@ namespace LeetifyStatsPC
             if (string.IsNullOrEmpty(text)) return "";
             string s = text;
             string[,] map = new string[,] {
+                { "查無此玩家的公開對局紀錄（該玩家未註冊 Leetify 或設為私人，且本機無共同對局快取）。", "No public matches found for this player (private/unregistered on Leetify, and no shared matches in local cache)." },
+                { "此好友目前無可讀取的近期對局（或暫時受限流影響）。", "No public recent matches available for this player (private/unregistered or rate-limited)." },
+                { "正在讀取好友最近對局...", "Loading player's recent matches..." },
+                { "讀取好友對局失敗：", "Failed to load player matches: " },
+                { "正在同步最新對局（零爆量防限流模式）...", "Syncing latest matches (rate-limit safe mode)..." },
+                { "目前查無公開對局紀錄，請確認帳號有近期對局或在下方登入 Leetify。", "No public matches found. Confirm your account has recent matches or sign in to Leetify below." },
+                { "Leetify API 請求頻率受限（429），請等待約 ", "Leetify API rate-limited (429). Please wait ~" },
+                { " 秒後再點手動重整。", "s and click Refresh." },
+                { "請輸入正確的 17 碼 Steam64 ID 或 Leetify 個人檔案網址", "Please enter a valid 17-digit Steam64 ID or Leetify profile URL." },
+                { "讀取媒體檔案失敗：", "Failed to read media file: " },
+                { "同步失敗：", "Sync failed: " },
+                { "正在同步 ", "Syncing " },
+                { " 的最新對局...", " latest matches..." },
                 { "對局已同步（零 Profile API 爆量；將自動從下方頁面 .inner 卡片與表格擷取 A/U）", "Match synced (auto-extracting official A/U & stats from Leetify)" },
                 { "已從 Overview 頁面同步 ", "Synced match A/U for " },
                 { " 位玩家當場 A/U，正在背景自動同步官方 stats...", " players from Overview, syncing official stats..." },
