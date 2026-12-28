@@ -206,7 +206,19 @@ namespace LeetifyStatsPC
             if (bottomBar != null) bottomBar.BackColor = captionCol;
             if (lblStatus != null) lblStatus.ForeColor = isLight ? Color.FromArgb(71, 85, 105) : Color.FromArgb(148, 163, 184);
             if (lblWebUrl != null) lblWebUrl.ForeColor = isLight ? Color.FromArgb(71, 85, 105) : Color.FromArgb(148, 163, 184);
-            if (btnManualSync != null) btnManualSync.ForeColor = isLight ? Color.FromArgb(30, 41, 59) : Color.FromArgb(203, 213, 225);
+            Color idleNavBg = isLight ? Color.FromArgb(228, 232, 240) : Color.FromArgb(36, 42, 56);
+            Color idleNavFg = isLight ? Color.FromArgb(30, 41, 59) : Color.FromArgb(215, 222, 236);
+            if (btnManualSync != null) { btnManualSync.BackColor = idleNavBg; btnManualSync.ForeColor = idleNavFg; }
+            if (btnBack != null) { btnBack.BackColor = idleNavBg; btnBack.ForeColor = idleNavFg; }
+            if (btnForward != null) { btnForward.BackColor = idleNavBg; btnForward.ForeColor = idleNavFg; }
+            if (btnReloadWeb != null) { btnReloadWeb.BackColor = idleNavBg; btnReloadWeb.ForeColor = idleNavFg; }
+            if (btnOpenMatches != null) { btnOpenMatches.BackColor = idleNavBg; btnOpenMatches.ForeColor = idleNavFg; }
+            if (btnSwitchAccount != null) { btnSwitchAccount.BackColor = idleNavBg; btnSwitchAccount.ForeColor = idleNavFg; }
+            Color activeNavBg = ParseHexColorOrDefault(userAccentHex, Color.FromArgb(41, 98, 255));
+            Color activeNavFg = ((activeNavBg.R * 299 + activeNavBg.G * 587 + activeNavBg.B * 114) / 1000) > 160 ? Color.FromArgb(15, 23, 42) : Color.White;
+            if (btnViewSplit != null) { btnViewSplit.BackColor = currentSplitMode == 0 ? activeNavBg : idleNavBg; btnViewSplit.ForeColor = currentSplitMode == 0 ? activeNavFg : idleNavFg; }
+            if (btnViewTop != null) { btnViewTop.BackColor = currentSplitMode == 1 ? activeNavBg : idleNavBg; btnViewTop.ForeColor = currentSplitMode == 1 ? activeNavFg : idleNavFg; }
+            if (btnViewBottom != null) { btnViewBottom.BackColor = currentSplitMode == 2 ? activeNavBg : idleNavBg; btnViewBottom.ForeColor = currentSplitMode == 2 ? activeNavFg : idleNavFg; }
 
             try
             {
@@ -245,9 +257,9 @@ namespace LeetifyStatsPC
 
             topBar = new Panel();
             topBar.Dock = DockStyle.Top;
-            topBar.Height = 36;
+            topBar.Height = 40;
             topBar.BackColor = Color.FromArgb(19, 23, 34);
-            topBar.Padding = new Padding(8, 5, 8, 5);
+            topBar.Padding = new Padding(8, 6, 8, 6);
             topBar.Visible = false;
 
             navTip = new ToolTip();
@@ -343,9 +355,9 @@ namespace LeetifyStatsPC
 
             bottomBar = new Panel();
             bottomBar.Dock = DockStyle.Top;
-            bottomBar.Height = 32;
+            bottomBar.Height = 36;
             bottomBar.BackColor = Color.FromArgb(19, 23, 34);
-            bottomBar.Padding = new Padding(8, 3, 8, 3);
+            bottomBar.Padding = new Padding(8, 4, 8, 4);
 
             btnBack = MakeNavButton("◀", Color.FromArgb(34, 38, 52), Color.White, 34);
             btnBack.Click += delegate
@@ -417,20 +429,104 @@ namespace LeetifyStatsPC
             loginPollTimer.Tick += async delegate { await PollLoginStateAsync(); };
         }
 
+        private class RoundedNavButton : Button
+        {
+            public int CornerRadius = 8;
+            private bool isHovered = false;
+            public RoundedNavButton()
+            {
+                this.FlatStyle = FlatStyle.Flat;
+                this.FlatAppearance.BorderSize = 0;
+                this.SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            }
+            protected override void OnMouseEnter(EventArgs e) { isHovered = true; Invalidate(); base.OnMouseEnter(e); }
+            protected override void OnMouseLeave(EventArgs e) { isHovered = false; Invalidate(); base.OnMouseLeave(e); }
+            protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); UpdateClip(); }
+            private void UpdateClip()
+            {
+                try
+                {
+                    if (this.Width < 4 || this.Height < 4) return;
+                    using (System.Drawing.Drawing2D.GraphicsPath p = MakeRoundRect(new RectangleF(0, 0, this.Width, this.Height), CornerRadius))
+                    {
+                        Region old = this.Region;
+                        this.Region = new Region(p);
+                        if (old != null) old.Dispose();
+                    }
+                }
+                catch { }
+            }
+            private static System.Drawing.Drawing2D.GraphicsPath MakeRoundRect(RectangleF r, float rad)
+            {
+                System.Drawing.Drawing2D.GraphicsPath p = new System.Drawing.Drawing2D.GraphicsPath();
+                float d = Math.Min(rad * 2f, Math.Min(r.Width, r.Height));
+                if (d < 1f) d = 1f;
+                p.AddArc(r.X, r.Y, d, d, 180, 90);
+                p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+                p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+                p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+                p.CloseFigure();
+                return p;
+            }
+            protected override void OnPaint(PaintEventArgs pe)
+            {
+                Graphics g = pe.Graphics;
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                Color parentBg = this.Parent != null ? this.Parent.BackColor : Color.FromArgb(19, 23, 34);
+                using (SolidBrush pbr = new SolidBrush(parentBg)) { g.FillRectangle(pbr, this.ClientRectangle); }
+                Color fill = this.BackColor;
+                if (isHovered && this.Enabled)
+                {
+                    int delta = (fill.R + fill.G + fill.B) > 380 ? -16 : 18;
+                    fill = Color.FromArgb(fill.A, Math.Max(0, Math.Min(255, fill.R + delta)), Math.Max(0, Math.Min(255, fill.G + delta)), Math.Max(0, Math.Min(255, fill.B + delta)));
+                }
+                RectangleF rect = new RectangleF(0.5f, 0.5f, this.Width - 1.5f, this.Height - 1.5f);
+                using (System.Drawing.Drawing2D.GraphicsPath path = MakeRoundRect(rect, CornerRadius))
+                {
+                    using (SolidBrush br = new SolidBrush(fill)) { g.FillPath(br, path); }
+                    int brA = (fill.R + fill.G + fill.B) > 380 ? 36 : 44;
+                    Color bc = (fill.R + fill.G + fill.B) > 380 ? Color.FromArgb(brA, 0, 0, 0) : Color.FromArgb(brA, 255, 255, 255);
+                    using (Pen pen = new Pen(bc, 1f)) { g.DrawPath(pen, path); }
+                }
+                TextRenderer.DrawText(g, this.Text, this.Font, new Rectangle(0, 0, this.Width, this.Height), this.ForeColor,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+            }
+        }
+
         private Button MakeNavButton(string text, Color bg, Color fg, int width)
         {
-            Button b = new Button();
+            RoundedNavButton b = new RoundedNavButton();
             b.Text = text;
             b.Width = width;
-            b.Height = 26;
-            b.FlatStyle = FlatStyle.Flat;
-            b.FlatAppearance.BorderSize = 0;
+            b.Height = 28;
+            b.CornerRadius = 8;
             b.BackColor = bg;
             b.ForeColor = fg;
             b.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
             b.Cursor = Cursors.Hand;
-            b.Margin = new Padding(0, 0, 5, 0);
+            b.Margin = new Padding(0, 0, 6, 0);
             return b;
+        }
+
+        private static Color ParseHexColorOrDefault(string hex, Color fallback)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(hex))
+                {
+                    string h = hex.Trim().TrimStart('#');
+                    if (h.Length == 6)
+                    {
+                        return Color.FromArgb(
+                            Convert.ToInt32(h.Substring(0, 2), 16),
+                            Convert.ToInt32(h.Substring(2, 2), 16),
+                            Convert.ToInt32(h.Substring(4, 2), 16));
+                    }
+                }
+            }
+            catch { }
+            return fallback;
         }
 
         private void SetSplitMode(int mode)
@@ -456,10 +552,11 @@ namespace LeetifyStatsPC
                     split.Panel2Collapsed = false;
                 }
             }
-            Color activeBg = Color.FromArgb(6, 182, 212);
-            Color activeFg = Color.FromArgb(10, 14, 24);
-            Color idleBg = Color.FromArgb(34, 40, 56);
-            Color idleFg = Color.FromArgb(200, 212, 230);
+            Color activeBg = ParseHexColorOrDefault(userAccentHex, Color.FromArgb(41, 98, 255));
+            Color activeFg = ((activeBg.R * 299 + activeBg.G * 587 + activeBg.B * 114) / 1000) > 160 ? Color.FromArgb(15, 23, 42) : Color.White;
+            bool lightMode = topBar != null && ((topBar.BackColor.R * 299 + topBar.BackColor.G * 587 + topBar.BackColor.B * 114) / 1000) > 165;
+            Color idleBg = lightMode ? Color.FromArgb(228, 232, 240) : Color.FromArgb(36, 42, 56);
+            Color idleFg = lightMode ? Color.FromArgb(30, 41, 59) : Color.FromArgb(215, 222, 236);
             if (btnViewSplit != null) { btnViewSplit.BackColor = mode == 0 ? activeBg : idleBg; btnViewSplit.ForeColor = mode == 0 ? activeFg : idleFg; }
             if (btnViewTop != null) { btnViewTop.BackColor = mode == 1 ? activeBg : idleBg; btnViewTop.ForeColor = mode == 1 ? activeFg : idleFg; }
             if (btnViewBottom != null) { btnViewBottom.BackColor = mode == 2 ? activeBg : idleBg; btnViewBottom.ForeColor = mode == 2 ? activeFg : idleFg; }
@@ -1706,6 +1803,14 @@ namespace LeetifyStatsPC
             else if (action == "accentColorChanged")
             {
                 UpdateFetchAUButtonColor(GetStr(msg, "hex"));
+                bool lightMode = topBar != null && ((topBar.BackColor.R * 299 + topBar.BackColor.G * 587 + topBar.BackColor.B * 114) / 1000) > 165;
+                Color idleNavBg = lightMode ? Color.FromArgb(228, 232, 240) : Color.FromArgb(36, 42, 56);
+                Color idleNavFg = lightMode ? Color.FromArgb(30, 41, 59) : Color.FromArgb(215, 222, 236);
+                Color activeNavBg = ParseHexColorOrDefault(userAccentHex, Color.FromArgb(41, 98, 255));
+                Color activeNavFg = ((activeNavBg.R * 299 + activeNavBg.G * 587 + activeNavBg.B * 114) / 1000) > 160 ? Color.FromArgb(15, 23, 42) : Color.White;
+                if (btnViewSplit != null) { btnViewSplit.BackColor = currentSplitMode == 0 ? activeNavBg : idleNavBg; btnViewSplit.ForeColor = currentSplitMode == 0 ? activeNavFg : idleNavFg; }
+                if (btnViewTop != null) { btnViewTop.BackColor = currentSplitMode == 1 ? activeNavBg : idleNavBg; btnViewTop.ForeColor = currentSplitMode == 1 ? activeNavFg : idleNavFg; }
+                if (btnViewBottom != null) { btnViewBottom.BackColor = currentSplitMode == 2 ? activeNavBg : idleNavBg; btnViewBottom.ForeColor = currentSplitMode == 2 ? activeNavFg : idleNavFg; }
             }
             else if (action == "setSyncInterval")
             {
@@ -1820,11 +1925,19 @@ namespace LeetifyStatsPC
         {
             bool en = currentLang == "en";
             if (btnLogin != null && string.IsNullOrEmpty(currentSteam64)) btnLogin.Text = en ? "Login Leetify" : "登入 Leetify";
+            if (btnSwitchAccount != null) btnSwitchAccount.Text = en ? "Switch Account" : "切換帳號";
             if (btnManualSync != null) btnManualSync.Text = "↻";
             if (btnScrapeAU != null) btnScrapeAU.Text = en ? "Fetch A/U" : "補抓官方 A/U";
             if (btnViewSplit != null) btnViewSplit.Text = "◫";
             if (btnViewTop != null) btnViewTop.Text = en ? "Stats" : "數據模式";
             if (btnViewBottom != null) btnViewBottom.Text = en ? "Web" : "網頁模式";
+            if (btnOpenMatches != null) btnOpenMatches.Text = en ? "Matches" : "對局列表";
+            if (navTip != null)
+            {
+                if (btnManualSync != null) navTip.SetToolTip(btnManualSync, en ? "Refresh" : "手動重整");
+                if (btnViewSplit != null) navTip.SetToolTip(btnViewSplit, en ? "Split 50/50" : "左右 50/50");
+                if (btnReloadWeb != null) navTip.SetToolTip(btnReloadWeb, en ? "Reload" : "重整網頁");
+            }
             if (lblStatus != null && !string.IsNullOrEmpty(lastStatusRaw))
             {
                 lblStatus.Text = en ? TranslateStatusToEn(lastStatusRaw) : lastStatusRaw;
@@ -1881,7 +1994,7 @@ namespace LeetifyStatsPC
                 { "applying", isApplyingUpdate },
                 { "needsElevation", !writable },
                 { "releaseUrl", relUrl },
-                { "statusText", statusText ?? "" },
+                { "statusText", currentLang == "en" ? TranslateStatusToEn(statusText) : (statusText ?? "") },
                 { "repoUrl", GITHUB_REPO_URL }
             });
         }
@@ -3384,6 +3497,37 @@ namespace LeetifyStatsPC
                 { " 位玩家官方 stats", " players from Overview mini-profile" },
                 { "目前在 Leetify 限流冷卻中（剩 ", "Leetify rate-limit cooldown (" },
                 { " 秒），請稍候再試", "s remaining), please wait" },
+                { "請點擊左上角「登入 Leetify」直接於 App 內登入並自動同步", "Click 'Login Leetify' at top-left to sign in and auto-sync" },
+                { "請在下方 Leetify 官方頁面完成登入，完成後將自動同步數據", "Sign in on the Leetify page below to auto-sync" },
+                { "初始化 WebView2 共用登入環境...", "Initializing WebView2 environment..." },
+                { "準備初始化...", "Initializing..." },
+                { "切回模式，立即同步最新對局...", "Switched view — syncing latest match..." },
+                { "自動同步最新對局紀錄中...", "Auto-syncing latest matches..." },
+                { "自動同步間隔已更新為每 ", "Auto-sync interval updated to every " },
+                { " 分鐘", " min" },
+                { "正在檢查 GitHub 最新 Release...", "Checking GitHub latest release..." },
+                { "正在檢查 GitHub 更新...", "Checking GitHub for updates..." },
+                { "無法連線至 GitHub 檢查更新（請確認網路狀態）", "Unable to reach GitHub (check internet connection)" },
+                { "檢查更新失敗：", "Update check failed: " },
+                { "檢查更新失敗", "Update check failed" },
+                { "發現 GitHub 新版本（", "New GitHub release available (" },
+                { "），點擊即可保留本機資料一鍵升級", ") — click to upgrade and keep local data" },
+                { "發現 GitHub 新版本 ", "New GitHub release " },
+                { "目前已是最新版本（", "Already up to date (" },
+                { "），仍可手動重新同步程式檔", ") — you can still reinstall program files manually" },
+                { "檢查完成：目前已是最新版本（", "Check complete: up to date (" },
+                { "正在從 GitHub Release 解析並下載最新套件（無需系統管理員或 Git）...", "Downloading latest package from GitHub Releases (no Admin or Git required)..." },
+                { "正在從 GitHub 下載更新套件...", "Downloading update from GitHub..." },
+                { "此資料夾受系統保護，請在授權視窗點擊「是」完成更新...", "Protected folder — click Yes in the UAC prompt to update..." },
+                { "等待系統管理員授權以套用更新...", "Waiting for administrator approval..." },
+                { "更新套件下載完成，正在保留本機資料並重新啟動...", "Update downloaded — preserving local data and restarting..." },
+                { "正在套用更新並重新啟動...", "Applying update and restarting..." },
+                { "已取消系統管理員授權，未套用更新", "Administrator approval cancelled — update aborted" },
+                { "已取消系統管理員授權", "Administrator approval cancelled" },
+                { "更新失敗：", "Update failed: " },
+                { "已開啟啟動時自動更新", "Startup auto-update enabled" },
+                { "已關閉自動更新（可隨時手動更新）", "Auto-update disabled (manual updates only)" },
+                { "已切換為僅手動更新模式", "Switched to manual update mode" },
                 { "正在同步對局資料...", "Syncing match data..." },
                 { "正在載入對局詳細數據...", "Loading match details..." },
                 { "已偵測到登入帳號", "Signed-in account detected" },
