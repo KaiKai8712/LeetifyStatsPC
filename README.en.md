@@ -29,6 +29,17 @@ The current official release is **V4** (C# WinForms + Microsoft Edge WebView2). 
 <!-- Screenshot 3: profile.png — Career Profile & Competitive Diagnostic Center (performance chart, multi-source rank blend or 1v1 Compare). Recommended: 1600x900 or 1920x1080 PNG -->
 ![Profile & Analytics](docs/screenshots/profile.png)
 
+<details>
+<summary><b>Expand more screenshots (Records / Friends Hub / Diagnostic Center)</b></summary>
+
+![Performance Records & Charts](docs/screenshots/records.png)
+
+![Friends Hub](docs/screenshots/friends.png)
+
+![CS2 Competitive Diagnostic Center](docs/screenshots/diagnostic.png)
+
+</details>
+
 ---
 
 ## Key Features
