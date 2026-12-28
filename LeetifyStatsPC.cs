@@ -145,6 +145,24 @@ namespace LeetifyStatsPC
             return GetArray(m, "stats") ?? GetArray(m, "player_stats") ?? GetArray(m, "playerStats");
         }
 
+        private static bool IsFullMatchRoster(Dictionary<string, object> m)
+        {
+            object[] stats = GetMatchStatsArray(m);
+            if (stats == null || stats.Length < 2) return false;
+            HashSet<int> teams = new HashSet<int>();
+            for (int i = 0; i < stats.Length; i++)
+            {
+                Dictionary<string, object> p = stats[i] as Dictionary<string, object>;
+                if (p == null) continue;
+                int t = GetInt(p, "initial_team_number", -1);
+                if (t < 0) t = GetInt(p, "team_number", -1);
+                if (t < 0) t = GetInt(p, "initialTeamNumber", -1);
+                if (t < 0) t = GetInt(p, "teamNumber", -1);
+                if (t >= 0) teams.Add(t);
+            }
+            return teams.Count >= 2 || stats.Length >= 6;
+        }
+
         // Maps lowercase player name -> steam64_id for current match (so .inner DOM blocks without href still match!)
         private Dictionary<string, string> currentMatchNameToSid = new Dictionary<string, string>();
         private Dictionary<string, Dictionary<string, object>> profileCache = new Dictionary<string, Dictionary<string, object>>();
@@ -2631,8 +2649,7 @@ namespace LeetifyStatsPC
             currentMatchId = mid;
             if (autoSweepCts != null) { try { autoSweepCts.Cancel(); } catch { } }
 
-            object[] existingStats = GetMatchStatsArray(m);
-            bool hasFullStats = existingStats != null && existingStats.Length > 0;
+            bool hasFullStats = IsFullMatchRoster(m);
             bool isUuid = IsValidUuid(mid);
 
             if (isUuid && (!hasFullStats || forceMatchReload))
@@ -3268,35 +3285,49 @@ namespace LeetifyStatsPC
 
         private List<object> FindLocalSharedMatchesForPlayer(string sid)
         {
-            List<object> found = new List<object>();
-            if (string.IsNullOrEmpty(sid)) return found;
+            List<object> foundFull = new List<object>();
+            List<object> foundPartial = new List<object>();
+            if (string.IsNullOrEmpty(sid)) return foundFull;
 
             List<Dictionary<string, object>> pool = new List<Dictionary<string, object>>();
-            HashSet<string> seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, int> idToIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
             Action<Dictionary<string, object>> addCandidate = delegate(Dictionary<string, object> m)
             {
                 if (m == null) return;
+                object[] stNew = GetMatchStatsArray(m);
+                int newLen = stNew != null ? stNew.Length : 0;
                 string mid = GetMatchId(m);
                 if (!string.IsNullOrEmpty(mid))
                 {
-                    if (!seenIds.Add(mid)) return;
+                    if (idToIndex.ContainsKey(mid))
+                    {
+                        int existingIdx = idToIndex[mid];
+                        object[] stOld = GetMatchStatsArray(pool[existingIdx]);
+                        int oldLen = stOld != null ? stOld.Length : 0;
+                        if (newLen > oldLen)
+                        {
+                            pool[existingIdx] = m;
+                        }
+                        return;
+                    }
+                    idToIndex[mid] = pool.Count;
                 }
                 pool.Add(m);
             };
 
-            if (currentMatches != null)
-            {
-                for (int i = 0; i < currentMatches.Count; i++)
-                {
-                    addCandidate(currentMatches[i] as Dictionary<string, object>);
-                }
-            }
             lock (cacheLock)
             {
                 foreach (Dictionary<string, object> cm in matchCache.Values)
                 {
                     addCandidate(cm);
+                }
+            }
+            if (currentMatches != null)
+            {
+                for (int i = 0; i < currentMatches.Count; i++)
+                {
+                    addCandidate(currentMatches[i] as Dictionary<string, object>);
                 }
             }
 
@@ -3319,10 +3350,14 @@ namespace LeetifyStatsPC
                         break;
                     }
                 }
-                if (matched) found.Add(m);
+                if (matched)
+                {
+                    if (IsFullMatchRoster(m)) foundFull.Add(m);
+                    else foundPartial.Add(m);
+                }
             }
 
-            found.Sort(delegate(object a, object b)
+            Comparison<object> sortByDateDesc = delegate(object a, object b)
             {
                 Dictionary<string, object> da = a as Dictionary<string, object>;
                 Dictionary<string, object> db = b as Dictionary<string, object>;
@@ -3336,9 +3371,15 @@ namespace LeetifyStatsPC
                 if (string.IsNullOrEmpty(fa)) return 1;
                 if (string.IsNullOrEmpty(fb)) return -1;
                 return string.Compare(fb, fa, StringComparison.Ordinal);
-            });
+            };
 
-            return found;
+            if (foundFull.Count > 0)
+            {
+                foundFull.Sort(sortByDateDesc);
+                return foundFull;
+            }
+            foundPartial.Sort(sortByDateDesc);
+            return foundPartial;
         }
 
         private async Task<List<object>> ResolveMatchIdsAsync(object[] gameIds, int maxCount)
@@ -3380,14 +3421,7 @@ namespace LeetifyStatsPC
             {
                 Dictionary<string, object> m = arr[i] as Dictionary<string, object>;
                 if (m == null) continue;
-                object[] st = GetMatchStatsArray(m);
-                if (st != null && st.Length > 0)
-                {
-                    usable.Add(m);
-                    continue;
-                }
-                string mid = GetMatchId(m);
-                if (IsValidUuid(mid))
+                if (IsFullMatchRoster(m) || IsValidUuid(GetMatchId(m)))
                 {
                     usable.Add(m);
                 }
@@ -3522,7 +3556,8 @@ namespace LeetifyStatsPC
             {
                 lock (cacheLock)
                 {
-                    if (matchCache.ContainsKey(mid)) return matchCache[mid];
+                    if (matchCache.ContainsKey(mid) && IsFullMatchRoster(matchCache[mid]))
+                        return matchCache[mid];
                 }
             }
 
@@ -3534,7 +3569,11 @@ namespace LeetifyStatsPC
                     Dictionary<string, object> obj = jss.DeserializeObject(body) as Dictionary<string, object>;
                     if (obj != null)
                     {
-                        lock (cacheLock) { matchCache[mid] = obj; }
+                        lock (cacheLock)
+                        {
+                            if (!matchCache.ContainsKey(mid) || IsFullMatchRoster(obj) || !IsFullMatchRoster(matchCache[mid]))
+                                matchCache[mid] = obj;
+                        }
                         return obj;
                     }
                 }
