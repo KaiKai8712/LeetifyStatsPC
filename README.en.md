@@ -2,11 +2,11 @@
 
 **[繁體中文](README.md) · [English](README.en.md)**
 
-**Platform:** Windows x64 · **Runtime:** C# WinForms + WebView2 · **Execution:** 100% Local · **Current Release:** V4 · **License:** [MIT](LICENSE)
+**Platform:** Windows x64 · **Runtime:** C# WinForms + WebView2 · **Execution:** 100% Local · **Current Release:** V5 · **License:** [MIT](LICENSE)
 
 > **Unofficial & 100% Local:** LeetifyStatsPC is an independent, non-commercial desktop companion app for Counter-Strike 2 (CS2) match statistics. It never reads or modifies CS2 game memory or files (VAC-safe), has no backend server, collects no telemetry, and is **not affiliated with or endorsed by Leetify, Valve Corporation, Steam, FACEIT, csst.at, CSTracker, or SCOPE.GG**.
 
-[Overview](#overview) · [Screenshots](#screenshots) · [Key Features](#key-features) · [Installation & Updates](#installation--updates) · [Data & Privacy](#data--privacy) · [Technical Architecture](#technical-architecture) · [Legal Notice](#legal-notice--disclaimer) · [License](#license)
+[Overview](#overview) · [What's New in V5](#whats-new-in-v5) · [Screenshots (Glass Primary)](#screenshots-glass-primary) · [Theme Showcase](#theme-showcase) · [Key Features](#key-features) · [Installation & Updates](#installation--updates) · [Data & Privacy](#data--privacy) · [Technical Architecture](#technical-architecture) · [Legal Notice](#legal-notice--disclaimer) · [License](#license)
 
 ---
 
@@ -14,31 +14,75 @@
 
 LeetifyStatsPC is a Windows desktop utility built for Counter-Strike 2 (CS2) players to inspect match analytics, player cards, career profiles, and multi-source player insights from **Leetify**, **csst.at**, **CSTracker**, and **SCOPE.GG** in one dedicated window.
 
-The current official release is **V4** (C# WinForms + Microsoft Edge WebView2). All data and caches stay strictly in your local application folder. The app never handles your Steam password, never touches CS2 game memory, and connects to no developer server. Optional CS2 Game State Integration (GSI) listens exclusively on loopback `127.0.0.1:47321`.
+The current official release is **V5** (C# WinForms + Microsoft Edge WebView2). All data and caches stay strictly in your local application folder. The app never handles your Steam password, never touches CS2 game memory, and connects to no developer server. Optional CS2 Game State Integration (GSI) listens exclusively on loopback `127.0.0.1:47321`.
 
 ---
 
-## Screenshots
+## What's New in V5
 
-<!-- Screenshot 1: main.png — Match overview dashboard (5v5 player cards, OP Score, Rating, and personal telemetry). Recommended: 1600x900 or 1920x1080 PNG -->
-![Match Overview](docs/screenshots/main.png)
+**V5** introduces a full UI/UX workflow redesign alongside reliability and zero-key data fixes:
 
-<!-- Screenshot 2: inspector.png — Full-screen isolated Player Inspector (breadcrumb bar, context-aware side dock, blended multi-source stats). Recommended: 1600x900 or 1920x1080 PNG -->
-![Player Inspector](docs/screenshots/inspector.png)
+- **Hover-Expand Bottom-Left Sidebar & Standalone Profile Card:** Removed redundant top-left logo and duplicate toolbar avatar. The sidebar stays collapsed (`64px` icon strip) and smoothly expands on hover (`252px`) without shifting page content or bouncing vertically. Anchored at the bottom is an enlarged bordered Profile card (avatar, full wrapped name, Steam64 ID) paired with a matching outline Settings gear button.
+- **Full MATCH Analysis Homepage (`Overview`):** Displays the complete 5v5 match workspace directly on the homepage with **5 analysis tabs** (`Overview`, `Player Stats`, `Team Analysis`, **new `Round Analysis`**, and `Utility & Details`). Automatically hides non-live banners and session recap bars on the homepage when no live match is running.
+- **Dedicated `Match Analysis` Page (Last 10 Matches Preserved):** Independent sidebar entry housing the full 10-match table with map, win/loss/draw, date, and keyword filters plus `Prev / Next` controls synchronized with full analysis below.
+- **Dedicated `Search` Page (`Ctrl+K`):** Moved global player search out of every page header into its own inline page with zero z-index layering conflicts, supporting arrow-key navigation, instant `VS`, and friend actions.
+- **Standalone `1v1 Compare` Workspace:** Player A/B slot cards, `Swap A/B`, normalized 6-axis radar chart, 11 horizontal comparison bars with `Δ` diffs (lower-is-better polarity for `Preaim°` and `TTD`).
+- **Evidence-Based `AI Coaching`:** Period selector (`10 / 20 / 30 / All`), confidence badges, clickable Top 3 bottleneck evidence drawers linking directly to matching games, separated Observed Facts vs Training Advice, and Recent 10M vs Prior 10M improvement tracking.
+- **Zero-Key Full Data Hydration (Beyond 5 Matches):** Fixed cross-thread `PostToDash` crashes and raw stub returns so background hydration progressively pushes up to **100 full matches**. Career profiles (`Quick Telemetry`, `Aim & Util`, grenade totals, Map Ban/Pick, and `Recent`) automatically backfill from cached matches when public mini-profiles omit stats.
+- **Previous Completed Round GSI Tracking:** Reuses the existing single loopback GSI listener (`127.0.0.1:47321`), locking previous round stats (`WIN/LOSS`, score, K/D/A, damage, headshots) on `round.phase === "over"` and retaining them throughout the next round (`Utility Damage` honestly displays `N/A`).
+- **100% English Localization & Tray Fix:** Completed English translation coverage (`0` CJK characters in English mode) and removed `ShowInTaskbar` handle recreation that caused a blank gray window on close.
 
-<!-- Screenshot 3: profile.png — Career Profile & Competitive Diagnostic Center (performance chart, multi-source rank blend or 1v1 Compare). Recommended: 1600x900 or 1920x1080 PNG -->
-![Profile & Analytics](docs/screenshots/profile.png)
+---
+
+## Screenshots (Glass Primary)
+
+> All screenshots were captured using purely synthetic **`DemoPlayer`** demo data with zero real player identifiers.
+
+<!-- Main homepage: Glass theme with Full MATCH Analysis, hover-expanded bottom-left sidebar, and live GSI previous-round bar -->
+![Overview Homepage — Glass Theme Full MATCH Analysis](docs/screenshots/main.png)
+
+<!-- Match Analysis: Dedicated 10-match recent list + filters + full analysis below -->
+![Match Analysis — 10-Match Recent List & Filters](docs/screenshots/matches.png)
+
+<!-- Profile: Zero-key hydrated telemetry, Map Ban/Pick, and multi-source blend -->
+![Profile — Multi-Source Blend & Performance Curve](docs/screenshots/profile.png)
 
 <details>
-<summary><b>Expand more screenshots (Records / Friends Hub / Diagnostic Center)</b></summary>
+<summary><b>Expand more feature screenshots (Search / 1v1 Compare / AI Coaching / Inspector / Player Database / Friends)</b></summary>
 
-![Performance Records & Charts](docs/screenshots/records.png)
+#### Dedicated Search Page (`Ctrl+K`)
+![Player Search Page](docs/screenshots/search.png)
 
-![Friends Hub](docs/screenshots/friends.png)
+#### 1v1 Compare Workspace
+![1v1 Player Comparison](docs/screenshots/compare.png)
 
+#### AI Coaching Center
 ![CS2 Competitive Diagnostic Center](docs/screenshots/diagnostic.png)
 
+#### Full-Screen Isolated Player Inspector
+![Player Inspector](docs/screenshots/inspector.png)
+
+#### Player Database (Trends & Match Ledger)
+![Player Database & Records](docs/screenshots/records.png)
+
+#### Friends Hub
+![Friends Hub](docs/screenshots/friends.png)
+
 </details>
+
+---
+
+## Theme Showcase
+
+Includes **5 built-in visual themes + System sync**, switchable anytime under **Settings (gear icon) → Appearance** with custom accent colors and text/number scaling:
+
+| Glow Glass | Dark Terminal |
+| :---: | :---: |
+| ![Glow Glass Theme](docs/screenshots/theme_glow_glass.png) | ![Dark Theme](docs/screenshots/theme_dark.png) |
+
+| Pure Black (OLED) | Light Terminal |
+| :---: | :---: |
+| ![Pure Black Theme](docs/screenshots/theme_black.png) | ![Light Theme](docs/screenshots/theme_light.png) |
 
 ---
 
@@ -46,24 +90,22 @@ The current official release is **V4** (C# WinForms + Microsoft Edge WebView2). 
 
 Top 5 highlights:
 
-- **Multi-Source Player Lookup & Blending:** Paste a `Steam64 ID` or profile URL from Leetify, csst.at, cstracker.gg, or app.scope.gg to combine publicly displayed rank, K/D, Win%, HS%, and ADR data, or browse the source side-by-side in the 50/50 split pane.
+- **Multi-Source Player Lookup & Blending:** Paste a `Steam64 ID` or profile URL from Leetify, csst.at, cstracker.gg, or app.scope.gg to combine publicly displayed rank, K/D, Win%, HS%, and ADR data, or browse side-by-side in the 50/50 split pane.
 - **VAC & Platform Ban Badges:** Highlights players with recorded VAC, Steam, or external platform bans across player cards, match pickers, and profiles.
 - **Encounter Counter & Notes:** Counts how many cached matches you have played *with* or *against* each player, paired with custom tags and notes.
-- **1v1 Head-to-Head Compare (VS):** Compare any two players side-by-side in the **1v1 Compare** tab (or via any **VS** button) with a 6-axis radar chart and metric bars.
-- **CS2 Official GSI Live Scores & Post-Match Auto-Sync:** Listens strictly on `127.0.0.1:47321` and triggers sync automatically when a match finishes, with optional system-tray and Windows toast notifications.
+- **1v1 Head-to-Head Compare (VS):** Standalone `1v1 Compare` page or any **VS** button with a normalized 6-axis radar chart and 11 metric bars.
+- **CS2 Official GSI Live Scores, Previous Round & Auto-Sync:** Listens strictly on `127.0.0.1:47321`, displaying live score and locked previous-round stats, and auto-syncs post-match with optional system-tray and Windows toast notifications.
 
 <details>
 <summary><b>Expand full feature list</b></summary>
 
-- **Full-Screen Isolated Player Inspector:** Click any player to open completely isolated **Match / Profile / Records** sub-tabs with breadcrumbs and multi-level Back navigation.
-- **Context-Aware Right Navigation Dock:** Switches into **Inspect Mode** when viewing another player (Other/Friend badge, quick **My** return button, and **VS** shortcut).
+- **Full-Screen Isolated Player Inspector:** Click any player to open isolated **Match / Profile / Records** sub-tabs with breadcrumbs and multi-level Back navigation.
 - **Standalone Friends Hub:** Inspecting strangers never auto-adds them; use explicit `☆ / ★` buttons to manage **My Friends**, **Recent Lookups**, and **Suggested Teammates**.
 - **Scoped Auto-Sync:** Automatically fetches supplemental `csst.at` data **only for your own profile and manually saved friends**; strangers remain on-demand.
-- **CS2 Competitive Diagnostic Center (bottom-right Coach button):** Compares wins vs losses across 6 technical pillars (Aim & Mechanics, Firepower, T/CT Side Balance, Teamplay & Trading, Utility & Economy, Clutch/Fatigue/Tilt), identifying top bottlenecks, losing maps, and practice drills.
 - **OP Score & MVP / ACE Badges:** Calculates `0.0–10.0` match impact scores and lobby rankings.
 - **Records Charts & PNG Share Cards:** Toggle line/bar charts, MA5 moving average, and copy shareable PNG cards (`Ctrl+V` into Discord).
-- **Bilingual UI & Themes:** Traditional Chinese / English toggle, 6 themes (Pure Black, Dark, Light, Glass, Glow Glass, System), custom accent colors, and text/number scaling.
-- **Startup Splash & In-App Updates:** Customize splash (B&W / GIF / MP4 / Off) and check or install GitHub updates directly inside Settings.
+- **Global Shortcuts:** `Ctrl+K` opens Search, `Alt+←` navigates back, `Escape` closes popovers/modals.
+- **Startup Splash & In-App Updates:** Customize splash (B&W / GIF / MP4 / Off) and check or install GitHub Releases updates directly inside Settings.
 
 </details>
 
@@ -71,9 +113,9 @@ Top 5 highlights:
 
 ## Installation & Updates
 
-### Fresh Install (V4)
+### Fresh Install (V5)
 
-1. Go to [GitHub Releases (`V4`)](https://github.com/KaiKai8712/LeetifyStatsPC/releases/tag/V4).
+1. Go to [GitHub Releases (`V5`)](https://github.com/KaiKai8712/LeetifyStatsPC/releases/tag/V5).
 2. Download **`aa_Download_This_LeetifyStatsPC.zip`**.
 3. Extract to any writable folder (e.g., `D:\Apps\LeetifyStatsPC\`; avoid `Program Files`).
 4. Run **`LeetifyStatsPC.exe`**.
@@ -82,15 +124,15 @@ Top 5 highlights:
 
 ### Upgrading Existing Installations (Keep Data)
 
-- Download **`Upgrade_to_V4_KeepData.bat`** from the [V4 Release](https://github.com/KaiKai8712/LeetifyStatsPC/releases/tag/V4), place it in your existing app folder, and run it to update while preserving all local sessions, preferences, and caches.
-- Ongoing updates can also be checked or enabled inside **Settings → General & Updates**.
+- **In-App Update:** From V3/V4, open **Settings (gear icon) → General & Updates** to check and install automatically with SHA-256 verification while preserving `session.json`, `prefs.json`, and `cache_*.json`.
+- **Manual Overwrite:** Download `aa_Download_This_LeetifyStatsPC.zip` from `V5` and extract over your existing folder — the ZIP contains **no user data files**, so your login, settings, and caches remain untouched.
 
 ### Package Contents (`aa_Download_This_LeetifyStatsPC.zip`, Zero Personal Data)
 
 | File / Folder | Description |
 | :--- | :--- |
 | `LeetifyStatsPC.exe` | Windows x64 desktop executable (C# WinForms) |
-| `dashboard.html` | Frontend analytics dashboard, charts, and Diagnostic Center |
+| `dashboard.html` | Frontend dashboard, charts, 1v1 Compare, Search, and AI Coaching |
 | `app.ico` | Application icon |
 | `Microsoft.Web.WebView2.*.dll` / `WebView2Loader.dll` | Microsoft Edge WebView2 runtime dependencies |
 | `src/LeetifyStatsPC.cs` | Single-file C# WinForms host source code |
@@ -102,9 +144,9 @@ Top 5 highlights:
 
 This app has **no developer backend server or telemetry**. All data stays locally inside your application folder:
 
-- **Local files:** `session.json`, `prefs.json`, `cache_*.json` (match/profile caches), and `WebView2Data/` (embedded browser storage). Nothing is uploaded to any developer-controlled server.
+- **Local files:** `session.json`, `prefs.json`, `cache_*.json` (match/profile caches), `leetify_error.log` (1 MB rotating, redacted), and `WebView2Data/` (embedded browser storage). Nothing is uploaded to any developer-controlled server.
 - **Plain-text `session.json` notice:** `session.json` is stored in **plain-text JSON** on disk and includes your `steam64` ID, UI preferences, and optional Leetify `apiKey` (if entered). **Do not share your entire app folder or `session.json` with others.**
-- **No Built-In API Key:** This app does not bundle any hardcoded Leetify API key. Basic profiles and recent matches work without a key via public web endpoints; you may optionally enter your own free Leetify API key for extended match history, stored only locally in `session.json`.
+- **No Built-In API Key:** This app does not bundle any hardcoded Leetify API key. Basic profiles and up to 100 recent matches work without a key via public web endpoints and `/app/matches/list` background hydration; you may optionally enter your own free Leetify API key, stored only locally in `session.json`.
 - **Authentication & In-Memory Bearer Token:** Login happens directly against the official Leetify website inside the embedded **Microsoft Edge WebView2** control. This app **never handles, reads, or stores your Steam password**. After sign-in, the app temporarily holds the `Authorization: Bearer` token issued by Leetify **in memory only** to call `api.cs-prod.leetify.com` and sync your own data. It is **never written to disk**, **never sent to any server other than Leetify**, and is cleared on app exit or account switch.
 - **Updates & Integrity:** Updates are fetched from the GitHub Releases API, extracted to a temp folder, and SHA-256 verified (`LeetifyStatsPC.exe` and `dashboard.html`) against the release `digest` before any existing files are overwritten. Any mismatch or missing digest aborts the update and deletes temp files.
 
@@ -112,10 +154,10 @@ This app has **no developer backend server or telemetry**. All data stays locall
 
 ## Technical Architecture
 
-- **Host (`LeetifyStatsPC.cs`):** Single-file **C# .NET WinForms + dual WebView2** host with shared `CoreWebView2Environment`, single-instance `Mutex` wake-up, optional system tray, and data-preserving updater.
-- **Rate Limiting & Caching:** Built-in pacing and `HTTP 429` cooldown backoff on public API requests, backed by local `cache_*.json` files and Encounter indexing.
-- **Official CS2 GSI:** Loopback-only HTTP listener on `127.0.0.1:47321` with one-click installation of `gamestate_integration_leetifystats.cfg` (no admin required, no game memory access).
-- **Frontend (`dashboard.html`):** Single-file HTML / CSS / JavaScript containing Match, Profile, Records, Friends Hub, and the CS2 Competitive Diagnostic Center.
+- **Host (`LeetifyStatsPC.cs`):** Single-file **C# .NET WinForms + dual WebView2** host with shared `CoreWebView2Environment`, single-instance `Mutex` wake-up, atomic file writes, 1 MB rotating error log, and optional system tray.
+- **Rate Limiting & Caching:** Built-in pacing and `HTTP 429` cooldown backoff on public API requests, backed by local `cache_*.json` files, progressive UI pushes, and Encounter indexing.
+- **Official CS2 GSI:** Loopback-only HTTP listener on `127.0.0.1:47321` with previous-completed-round tracking and one-click installation of `gamestate_integration_leetifystats.cfg` (no admin required, no game memory access).
+- **Frontend (`dashboard.html`):** Single-file HTML / CSS / JavaScript containing the hover sidebar, Full MATCH homepage (5 tabs), 10-match `Match Analysis`, dedicated `Search`, `1v1 Compare`, `AI Coaching`, Profile, Player Database, and Friends Hub.
 
 <sub>Note: The `rust/` directory in this repository holds an experimental Rust port currently in development and not published in Releases.</sub>
 
