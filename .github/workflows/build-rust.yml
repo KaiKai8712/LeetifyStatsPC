@@ -1,0 +1,108 @@
+name: Build V4-Rust (Windows MSVC)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-v4-rust:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust toolchain (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust -> target"
+
+      - name: Build release binary
+        run: cargo build --release --manifest-path rust/Cargo.toml
+
+      - name: Stage clean V4-Rust package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dist = 'dist_v4_rust'
+          New-Item -ItemType Directory -Force -Path "$dist\src-rust\src" | Out-Null
+          Copy-Item 'rust\target\release\LeetifyStatsPC.exe' "$dist\LeetifyStatsPC.exe" -Force
+          Copy-Item 'rust\assets\dashboard.html' "$dist\dashboard.html" -Force
+          Copy-Item 'rust\assets\app.ico' "$dist\app.ico" -Force
+          Copy-Item 'rust\assets\.gitignore' "$dist\.gitignore" -Force
+          Copy-Item 'rust\Cargo.toml' "$dist\src-rust\Cargo.toml" -Force
+          Copy-Item 'rust\build.rs' "$dist\src-rust\build.rs" -Force
+          Copy-Item 'rust\src\*.rs' "$dist\src-rust\src\" -Force
+
+          Compress-Archive -Path "$dist\*" -DestinationPath 'aa_Download_This_LeetifyStatsPC_V4_Rust.zip' -CompressionLevel Optimal -Force
+          Get-Item 'aa_Download_This_LeetifyStatsPC_V4_Rust.zip', "$dist\LeetifyStatsPC.exe", "$dist\dashboard.html" |
+            ForEach-Object { Write-Host ("{0}: {1} bytes" -f $_.Name, $_.Length) }
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: V4-Rust-Package
+          path: |
+            aa_Download_This_LeetifyStatsPC_V4_Rust.zip
+            dist_v4_rust/LeetifyStatsPC.exe
+            dist_v4_rust/dashboard.html
+            dist_v4_rust/app.ico
+            rust/assets/Upgrade_to_V4_Rust_KeepData.bat
+
+      - name: Publish standalone V4-Rust GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $notes = @"
+          > [!TIP]
+          > **Standalone Native Rust Edition (`V4-Rust`)** — compiled with Rust + MSVC + `webview2-com` on GitHub Actions (`windows-latest`). Zero .NET dependency, single native executable, **zero personal data**.
+          > This release sits **alongside** C# `V4` (does not overwrite `V4`).
+
+          ## Fresh Install
+          1. Download **`aa_Download_This_LeetifyStatsPC_V4_Rust.zip`** from **Assets** below.
+          2. Extract all files into one folder and double-click **`LeetifyStatsPC.exe`**.
+
+          ## Upgrade Existing Folder (Keep All Data)
+          Place **`Upgrade_to_V4_Rust_KeepData.bat`** inside your existing folder and double-click it to swap in `V4-Rust` while preserving `session.json`, `prefs.json`, `cache_*.json`, `WebView2Data\`, and `media\`.
+
+          ## Highlights
+          - Full-screen Player Inspector (`Matches` / `Profile` / `Records` + Match Ledger + Breadcrumbs + Context-Aware Right Menu)
+          - Standalone Friends (`☆ / ★`, zero auto-add) & Full-Screen Friends Hub
+          - Multi-Source Rank & Stats Blending (`Leetify` + `csst.at` + `cstracker.gg` + `app.scope.gg`) with Self/Friends auto-sync via `csst.at`
+          - OP Score / MVP / ACE, Ban Tracker, Encounter Counter & Tags/Notes, 1v1 Compare, AI Coaching, Match Awards, Session Recap, Map Veto, Shareable PNG Card (`CF_DIB`)
+          - Official Non-Admin CS2 GSI (`127.0.0.1:47321`), Single-Instance Mutex, Optional System Tray, SHA-256 Hotfix Updater
+          "@
+          $notes | Set-Content -Path 'v4_rust_notes.md' -Encoding UTF8
+
+          $exists = $false
+          gh release view V4-Rust 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) { $exists = $true }
+
+          if ($exists) {
+            gh release upload V4-Rust `
+              aa_Download_This_LeetifyStatsPC_V4_Rust.zip `
+              dist_v4_rust/LeetifyStatsPC.exe `
+              dist_v4_rust/dashboard.html `
+              dist_v4_rust/app.ico `
+              rust/assets/Upgrade_to_V4_Rust_KeepData.bat `
+              --clobber
+            gh release edit V4-Rust --title "LeetifyStatsPC V4-Rust (Native Rust Edition)" --notes-file v4_rust_notes.md
+          } else {
+            gh release create V4-Rust `
+              aa_Download_This_LeetifyStatsPC_V4_Rust.zip `
+              dist_v4_rust/LeetifyStatsPC.exe `
+              dist_v4_rust/dashboard.html `
+              dist_v4_rust/app.ico `
+              rust/assets/Upgrade_to_V4_Rust_KeepData.bat `
+              --title "LeetifyStatsPC V4-Rust (Native Rust Edition)" `
+              --latest=false `
+              --notes-file v4_rust_notes.md
+          }
