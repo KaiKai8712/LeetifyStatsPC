@@ -671,6 +671,20 @@ namespace LeetifyStatsPC
             }
         }
 
+        private void ExtendSplashFallbackTimer(int durationMs)
+        {
+            if (splashFinished || splashFallbackTimer == null) return;
+            if (this.InvokeRequired)
+            {
+                this.BeginInvoke(new Action<int>(ExtendSplashFallbackTimer), durationMs);
+                return;
+            }
+            int safeMs = Math.Max(9000, Math.Min(durationMs, 180000));
+            splashFallbackTimer.Stop();
+            splashFallbackTimer.Interval = safeMs;
+            splashFallbackTimer.Start();
+        }
+
         private async Task AutoSyncTickAsync()
         {
             if (!autoSyncEnabled || currentSplitMode != 1 || isSyncing || isLoggingInMode) return;
@@ -1945,6 +1959,18 @@ namespace LeetifyStatsPC
                 string q = GetStr(msg, "query");
                 await SearchTenorGifsAsync(q);
             }
+            else if (action == "resolveTenorUrl")
+            {
+                string u = GetStr(msg, "url");
+                string kind = GetStr(msg, "kind");
+                await ResolveTenorUrlAsync(u, kind);
+            }
+            else if (action == "splashMediaMeta")
+            {
+                int durMs = 0;
+                if (msg.ContainsKey("durationMs")) int.TryParse(Convert.ToString(msg["durationMs"]), out durMs);
+                ExtendSplashFallbackTimer(durMs);
+            }
             else if (action == "savePrefs")
             {
                 try
@@ -2376,8 +2402,10 @@ namespace LeetifyStatsPC
             {
                 using (OpenFileDialog ofd = new OpenFileDialog())
                 {
-                    ofd.Title = kind == "mp4" ? "選擇開啟動畫影片 (MP4 / WebM)" : "選擇開啟動畫 GIF";
-                    ofd.Filter = kind == "mp4" ? "影片檔案 (*.mp4;*.webm)|*.mp4;*.webm|所有檔案 (*.*)|*.*" : "GIF 動畫 (*.gif)|*.gif|所有檔案 (*.*)|*.*";
+                    ofd.Title = kind == "mp4" ? "選擇開啟動畫影片 (MP4 / WebM / MOV / MKV)" : "選擇開啟動畫 GIF";
+                    ofd.Filter = kind == "mp4"
+                        ? "影片檔案 (*.mp4;*.webm;*.mov;*.mkv;*.m4v)|*.mp4;*.webm;*.mov;*.mkv;*.m4v|所有檔案 (*.*)|*.*"
+                        : "GIF 動畫 (*.gif)|*.gif|所有檔案 (*.*)|*.*";
                     if (ofd.ShowDialog(this) == DialogResult.OK && File.Exists(ofd.FileName))
                     {
                         Directory.CreateDirectory(mediaDir);
@@ -2402,17 +2430,30 @@ namespace LeetifyStatsPC
             }
         }
 
+        private static string UnescapeTenorHtml(string html)
+        {
+            if (string.IsNullOrEmpty(html)) return "";
+            return html
+                .Replace("\\/", "/")
+                .Replace("\\u002F", "/")
+                .Replace("\\u002f", "/")
+                .Replace("&amp;", "&");
+        }
+
         private async Task SearchTenorGifsAsync(string query)
         {
             string q = string.IsNullOrWhiteSpace(query) ? "counter strike 2" : query.Trim();
             List<Dictionary<string, object>> items = new List<Dictionary<string, object>>();
+
+            // Layer 1: Tenor public search API
             try
             {
                 string url = "https://g.tenor.com/v1/search?q=" + Uri.EscapeDataString(q) + "&key=LIVDSRZULELA&limit=16&media_filter=minimal";
                 using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, url))
                 {
                     req.Headers.TryAddWithoutValidation("Accept", "application/json");
-                    req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
+                    req.Headers.UserAgent.Clear();
+                    req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36");
                     using (HttpResponseMessage resp = await http.SendAsync(req))
                     {
                         if (resp.IsSuccessStatusCode)
@@ -2451,6 +2492,7 @@ namespace LeetifyStatsPC
             }
             catch { }
 
+            // Layer 2: HTML fallback (supports redirects, escaped slashes, media/media1/c.tenor.com)
             if (items.Count == 0)
             {
                 try
@@ -2460,17 +2502,25 @@ namespace LeetifyStatsPC
                     string webUrl = "https://tenor.com/search/" + Uri.EscapeDataString(slug) + "-gifs";
                     using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, webUrl))
                     {
+                        req.Headers.TryAddWithoutValidation("Accept", "text/html,application/xhtml+xml");
+                        req.Headers.TryAddWithoutValidation("Accept-Language", "zh-TW,zh;q=0.9,en;q=0.8");
+                        req.Headers.UserAgent.Clear();
                         req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36");
                         using (HttpResponseMessage resp = await http.SendAsync(req))
                         {
                             if (resp.IsSuccessStatusCode)
                             {
-                                string html = await resp.Content.ReadAsStringAsync();
-                                HashSet<string> seen = new HashSet<string>();
-                                MatchCollection ms = Regex.Matches(html, @"https://media1?\.tenor\.com/m/[A-Za-z0-9_\-]+/[^""'<>\s]+\.gif", RegexOptions.IgnoreCase);
+                                string html = UnescapeTenorHtml(await resp.Content.ReadAsStringAsync());
+                                HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                                MatchCollection ms = Regex.Matches(
+                                    html,
+                                    @"https://(?:media1?|c)\.tenor\.com/[A-Za-z0-9_\-/]+\.gif",
+                                    RegexOptions.IgnoreCase
+                                );
                                 foreach (Match m in ms)
                                 {
                                     string u = m.Value;
+                                    if (u.IndexOf("tenor-logo", StringComparison.OrdinalIgnoreCase) >= 0) continue;
                                     if (seen.Add(u))
                                     {
                                         items.Add(new Dictionary<string, object>
@@ -2495,6 +2545,80 @@ namespace LeetifyStatsPC
                 { "query", q },
                 { "items", items }
             });
+        }
+
+        private async Task ResolveTenorUrlAsync(string rawUrl, string preferredKind)
+        {
+            string target = (rawUrl ?? "").Trim();
+            if (string.IsNullOrEmpty(target))
+            {
+                PostToDash(new Dictionary<string, object> { { "type", "tenorUrlError" }, { "text", "網址不可為空" } });
+                return;
+            }
+
+            try
+            {
+                using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, target))
+                {
+                    req.Headers.TryAddWithoutValidation("Accept", "text/html,application/xhtml+xml");
+                    req.Headers.UserAgent.Clear();
+                    req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36");
+                    using (HttpResponseMessage resp = await http.SendAsync(req))
+                    {
+                        if (!resp.IsSuccessStatusCode)
+                        {
+                            PostToDash(new Dictionary<string, object> { { "type", "tenorUrlError" }, { "text", "無法讀取 Tenor 頁面 (HTTP " + ((int)resp.StatusCode).ToString() + ")" } });
+                            return;
+                        }
+
+                        string html = UnescapeTenorHtml(await resp.Content.ReadAsStringAsync());
+                        string gifUrl = "";
+                        string mp4Url = "";
+
+                        Match mGif = Regex.Match(html, @"https://(?:media1?|c)\.tenor\.com/[A-Za-z0-9_\-/]+\.gif", RegexOptions.IgnoreCase);
+                        if (mGif.Success) gifUrl = mGif.Value;
+
+                        Match mMp4 = Regex.Match(html, @"https://(?:media1?|c)\.tenor\.com/[A-Za-z0-9_\-/]+\.mp4", RegexOptions.IgnoreCase);
+                        if (mMp4.Success) mp4Url = mMp4.Value;
+
+                        string chosenKind = preferredKind == "mp4" ? "mp4" : "gif";
+                        string chosenUrl = "";
+
+                        if (chosenKind == "mp4")
+                        {
+                            if (!string.IsNullOrEmpty(mp4Url)) chosenUrl = mp4Url;
+                            else if (!string.IsNullOrEmpty(gifUrl)) { chosenUrl = gifUrl; chosenKind = "gif"; }
+                        }
+                        else
+                        {
+                            if (!string.IsNullOrEmpty(gifUrl)) chosenUrl = gifUrl;
+                            else if (!string.IsNullOrEmpty(mp4Url)) { chosenUrl = mp4Url; chosenKind = "mp4"; }
+                        }
+
+                        if (string.IsNullOrEmpty(chosenUrl))
+                        {
+                            PostToDash(new Dictionary<string, object> { { "type", "tenorUrlError" }, { "text", "在此 Tenor 連結中找不到可播放的 GIF 或 MP4 直連網址" } });
+                            return;
+                        }
+
+                        string title = "Tenor Media";
+                        Match mTitle = Regex.Match(html, @"<meta[^>]+property=[""']og:title[""'][^>]+content=[""']([^""']+)[""']", RegexOptions.IgnoreCase);
+                        if (mTitle.Success) title = WebUtility.HtmlDecode(mTitle.Groups[1].Value).Trim();
+
+                        PostToDash(new Dictionary<string, object>
+                        {
+                            { "type", "tenorUrlResolved" },
+                            { "kind", chosenKind },
+                            { "url", chosenUrl },
+                            { "fileName", title.Length > 40 ? title.Substring(0, 40) : title }
+                        });
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                PostToDash(new Dictionary<string, object> { { "type", "tenorUrlError" }, { "text", "解析 Tenor 連結失敗：" + ex.Message } });
+            }
         }
 
         private async Task SyncUserAsync(bool force)
@@ -3922,7 +4046,7 @@ namespace LeetifyStatsPC
                     string tp = payload["type"] as string;
                     string tx = payload["text"] as string;
                     if (!string.IsNullOrEmpty(tx) &&
-                        (tp == "error" || tp == "loading" || tp == "status" || tp == "scrapeStatus"))
+                        (tp == "error" || tp == "loading" || tp == "status" || tp == "scrapeStatus" || tp == "tenorUrlError"))
                     {
                         outPayload = new Dictionary<string, object>(payload);
                         outPayload["text"] = TranslateStatusToEn(tx);
@@ -3939,6 +4063,10 @@ namespace LeetifyStatsPC
             if (string.IsNullOrEmpty(text)) return "";
             string s = text;
             string[,] map = new string[,] {
+                { "網址不可為空", "URL cannot be empty." },
+                { "無法讀取 Tenor 頁面 ", "Failed to fetch Tenor page " },
+                { "在此 Tenor 連結中找不到可播放的 GIF 或 MP4 直連網址", "No playable GIF or MP4 direct URL found in this Tenor link." },
+                { "解析 Tenor 連結失敗：", "Failed to resolve Tenor URL: " },
                 { "查無此玩家的公開對局紀錄（該玩家未註冊 Leetify 或設為私人，且本機無共同對局快取）。", "No public matches found for this player (private/unregistered on Leetify, and no shared matches in local cache)." },
                 { "此好友目前無可讀取的近期對局（或暫時受限流影響）。", "No public recent matches available for this player (private/unregistered or rate-limited)." },
                 { "正在讀取好友最近對局...", "Loading player's recent matches..." },
