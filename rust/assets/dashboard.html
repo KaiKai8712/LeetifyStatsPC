@@ -4,8 +4,8 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
 <title>Leetify Stats — Terminal</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;800;900&family=Archivo:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" />
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap" />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&family=Archivo:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;600;700&display=swap" />
 <style>
   :root {
     --accent1: #2962ff;
@@ -153,14 +153,21 @@
     background: var(--bg);
     color: var(--text);
     font-family: var(--sans);
-    font-weight: 700;
+    font-weight: 400;
     font-size: 12.5px;
     min-height: 100vh;
-    -webkit-font-smoothing: subpixel-antialiased;
+    -webkit-font-smoothing: antialiased;
     font-synthesis: none;
     text-rendering: auto;
   }
-  .num { font-family: var(--mono); font-weight: 800; font-variant-numeric: tabular-nums; }
+  .num { font-family: var(--mono); font-weight: 700; font-variant-numeric: tabular-nums; }
+  /* Sleeker CJK font weights across controls and headings */
+  .side-nav-btn, .diag-fab, .btn, .btn-tab, .rv-tf-btn, .mp-btn, .p-inspect-btn, .insp-crumb {
+    font-weight: 500 !important;
+  }
+  .rail-title, .diag-card-title, .diag-headline, .fh-sec-hdr, .tp-sec-lbl, .diag-pillar-name, .diag-plan-title, .diag-top3-title, .upd-prompt-title {
+    font-weight: 600 !important;
+  }
   .wrap { width: 100%; max-width: 100%; min-width: 0; overflow-x: clip; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
   .hidden { display: none !important; }
 
