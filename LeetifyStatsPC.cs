@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -6,13 +6,16 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using Microsoft.Win32;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -94,8 +97,32 @@ namespace LeetifyStatsPC
         private bool isCheckingUpdate = false;
         private bool isApplyingUpdate = false;
         private string pendingRemoteSha = "";
+        private string pendingBuildId = "";
+        private bool pendingIsHotfix = false;
         private string pendingDownloadUrl = "";
         private bool pendingHasUpdate = false;
+
+        // System Tray & Notifications (F9)
+        private NotifyIcon trayIcon;
+        private ContextMenuStrip trayMenu;
+        private ToolStripMenuItem trayOpenItem;
+        private ToolStripMenuItem traySyncItem;
+        private ToolStripMenuItem trayExitItem;
+        private bool minimizeToTray = true;
+        private bool matchNotifyEnabled = true;
+        private bool allowRealExit = false;
+        private bool trayHintShown = false;
+        private string lastNotifiedTopMatchId = "";
+
+        // CS2 Official Game State Integration (F12)
+        private const int GSI_PORT = 47321;
+        private TcpListener gsiListener;
+        private CancellationTokenSource gsiCts;
+        private bool gsiRunning = false;
+        private string lastGsiMapPhase = "";
+        private DateTime lastGsiPushUtc = DateTime.MinValue;
+        private string lastGsiSig = "";
+        private bool gsiPostMatchSyncScheduled = false;
         private int currentSplitMode = 1;
         private bool splashFinished = false;
         private bool dashReady = false;
@@ -210,9 +237,114 @@ namespace LeetifyStatsPC
             LoadSession();
             LoadDiskCaches();
             BuildUI();
+            SetupTrayIcon();
 
             this.Load += MainForm_Load;
+            this.Resize += MainForm_Resize;
             this.FormClosing += MainForm_FormClosing;
+        }
+
+        private void SetupTrayIcon()
+        {
+            try
+            {
+                trayMenu = new ContextMenuStrip();
+                trayOpenItem = new ToolStripMenuItem();
+                trayOpenItem.Click += delegate { RestoreFromTray(); };
+                traySyncItem = new ToolStripMenuItem();
+                traySyncItem.Click += async delegate
+                {
+                    if (!string.IsNullOrEmpty(currentSteam64)) await SyncUserAsync(true);
+                };
+                trayExitItem = new ToolStripMenuItem();
+                trayExitItem.Click += delegate
+                {
+                    allowRealExit = true;
+                    Application.Exit();
+                };
+                trayMenu.Items.Add(trayOpenItem);
+                trayMenu.Items.Add(traySyncItem);
+                trayMenu.Items.Add(new ToolStripSeparator());
+                trayMenu.Items.Add(trayExitItem);
+
+                trayIcon = new NotifyIcon();
+                trayIcon.Text = "Leetify Stats PC";
+                trayIcon.ContextMenuStrip = trayMenu;
+                try
+                {
+                    string icoPath = Path.Combine(appDir, "app.ico");
+                    if (File.Exists(icoPath)) trayIcon.Icon = new Icon(icoPath);
+                    else if (this.Icon != null) trayIcon.Icon = this.Icon;
+                    else trayIcon.Icon = SystemIcons.Application;
+                }
+                catch { trayIcon.Icon = SystemIcons.Application; }
+                trayIcon.DoubleClick += delegate { RestoreFromTray(); };
+                trayIcon.BalloonTipClicked += delegate { RestoreFromTray(); };
+                trayIcon.Visible = true;
+                UpdateTrayLanguage();
+            }
+            catch { }
+        }
+
+        private void UpdateTrayLanguage()
+        {
+            bool en = currentLang == "en";
+            if (trayOpenItem != null) trayOpenItem.Text = en ? "Open Leetify Stats PC" : "開啟主視窗";
+            if (traySyncItem != null) traySyncItem.Text = en ? "Sync Latest Matches" : "立即同步最新對局";
+            if (trayExitItem != null) trayExitItem.Text = en ? "Quit App" : "完全退出程式";
+        }
+
+        private void RestoreFromTray()
+        {
+            if (this.InvokeRequired)
+            {
+                this.BeginInvoke(new Action(RestoreFromTray));
+                return;
+            }
+            try
+            {
+                this.Show();
+                this.ShowInTaskbar = true;
+                if (this.WindowState == FormWindowState.Minimized)
+                    this.WindowState = FormWindowState.Normal;
+                this.Activate();
+            }
+            catch { }
+        }
+
+        private void ShowTrayBalloon(string title, string body)
+        {
+            if (trayIcon == null) return;
+            if (this.InvokeRequired)
+            {
+                this.BeginInvoke(new Action(delegate { ShowTrayBalloon(title, body); }));
+                return;
+            }
+            try
+            {
+                trayIcon.BalloonTipTitle = string.IsNullOrEmpty(title) ? "Leetify Stats PC" : title;
+                trayIcon.BalloonTipText = body ?? "";
+                trayIcon.BalloonTipIcon = ToolTipIcon.Info;
+                trayIcon.ShowBalloonTip(5500);
+            }
+            catch { }
+        }
+
+        private void MainForm_Resize(object sender, EventArgs e)
+        {
+            if (this.WindowState == FormWindowState.Minimized && minimizeToTray && trayIcon != null)
+            {
+                this.Hide();
+                this.ShowInTaskbar = false;
+                if (!trayHintShown)
+                {
+                    trayHintShown = true;
+                    bool en = currentLang == "en";
+                    ShowTrayBalloon("Leetify Stats PC", en
+                        ? "Minimized to system tray — auto-sync & CS2 live GSI stay active in the background."
+                        : "已縮小至右下角系統匣，背景自動同步與 CS2 即時監測將持續運作。");
+                }
+            }
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -777,6 +909,7 @@ namespace LeetifyStatsPC
 
                 webLeetify.CoreWebView2.Navigate(LEETIFY_APP_URL);
                 loginPollTimer.Start();
+                StartGsiListener();
 
                 var _ = Task.Run(async delegate
                 {
@@ -804,10 +937,35 @@ namespace LeetifyStatsPC
         {
             try
             {
+                if (!allowRealExit && minimizeToTray && e.CloseReason == CloseReason.UserClosing && trayIcon != null)
+                {
+                    e.Cancel = true;
+                    this.Hide();
+                    this.ShowInTaskbar = false;
+                    SaveSession();
+                    SaveDiskCaches();
+                    if (!trayHintShown)
+                    {
+                        trayHintShown = true;
+                        bool en = currentLang == "en";
+                        ShowTrayBalloon("Leetify Stats PC", en
+                            ? "Still running in system tray. Right-click the tray icon to Quit."
+                            : "程式已隱藏至右下角系統匣。右鍵點擊圖示可完全退出。");
+                    }
+                    return;
+                }
+
                 if (loginPollTimer != null) loginPollTimer.Stop();
                 if (autoSyncTimer != null) autoSyncTimer.Stop();
                 if (scrapeCts != null) scrapeCts.Cancel();
                 if (matchDomCts != null) matchDomCts.Cancel();
+                StopGsiListener();
+                if (trayIcon != null)
+                {
+                    trayIcon.Visible = false;
+                    trayIcon.Dispose();
+                    trayIcon = null;
+                }
                 SaveSession();
                 SaveDiskCaches();
             }
@@ -1905,11 +2063,30 @@ namespace LeetifyStatsPC
                     }
                 }
             }
-            else if (action == "setLang")
+            else if (action == "setLang" || action == "setLanguage")
             {
                 currentLang = GetStr(msg, "lang") == "en" ? "en" : "zh";
                 ApplyToolbarLanguage();
                 SaveSession();
+            }
+            else if (action == "setTrayPrefs")
+            {
+                minimizeToTray = GetBool(msg, "minimizeToTray", minimizeToTray);
+                matchNotifyEnabled = GetBool(msg, "matchNotifyEnabled", matchNotifyEnabled);
+                SaveSession();
+            }
+            else if (action == "copySharePng")
+            {
+                HandleCopySharePng(GetStr(msg, "dataUrl"));
+            }
+            else if (action == "getGsiStatus")
+            {
+                PushGsiStatusToDash("");
+            }
+            else if (action == "installGsiCfg")
+            {
+                bool pickFolder = GetBool(msg, "pickFolder", false);
+                InstallCs2GsiConfig(pickFolder);
             }
             else if (action == "openGithubRepo")
             {
@@ -2085,6 +2262,415 @@ namespace LeetifyStatsPC
             {
                 lblStatus.Text = en ? TranslateStatusToEn(lastStatusRaw) : lastStatusRaw;
             }
+            UpdateTrayLanguage();
+        }
+
+        private void HandleCopySharePng(string dataUrl)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(dataUrl))
+                {
+                    PostToDash(new Dictionary<string, object> { { "type", "sharePngResult" }, { "ok", false }, { "text", "圖片資料為空" } });
+                    return;
+                }
+                int idx = dataUrl.IndexOf("base64,", StringComparison.OrdinalIgnoreCase);
+                string b64 = idx >= 0 ? dataUrl.Substring(idx + 7) : dataUrl;
+                byte[] bytes = Convert.FromBase64String(b64);
+                Action copyAct = delegate
+                {
+                    using (MemoryStream ms = new MemoryStream(bytes))
+                    using (Image img = Image.FromStream(ms))
+                    using (Bitmap bmp = new Bitmap(img))
+                    {
+                        Clipboard.SetImage(bmp);
+                    }
+                };
+                if (this.InvokeRequired) this.Invoke(copyAct);
+                else copyAct();
+
+                PostToDash(new Dictionary<string, object> { { "type", "sharePngResult" }, { "ok", true } });
+                SetStatus("已複製戰績分享圖卡 PNG 至剪貼簿");
+            }
+            catch (Exception ex)
+            {
+                PostToDash(new Dictionary<string, object> { { "type", "sharePngResult" }, { "ok", false }, { "text", "複製圖卡失敗：" + ex.Message } });
+            }
+        }
+
+        private static string ComputeFileSha256Hex(string filePath)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return "";
+                using (SHA256 sha = SHA256.Create())
+                using (FileStream fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    byte[] hash = sha.ComputeHash(fs);
+                    StringBuilder sb = new StringBuilder(hash.Length * 2);
+                    for (int i = 0; i < hash.Length; i++) sb.Append(hash[i].ToString("x2"));
+                    return sb.ToString();
+                }
+            }
+            catch { return ""; }
+        }
+
+        private string DetectCs2CfgDirectory()
+        {
+            List<string> roots = new List<string>();
+            try
+            {
+                object r1 = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null);
+                if (r1 != null) roots.Add(r1.ToString().Replace('/', '\\'));
+            }
+            catch { }
+            try
+            {
+                object r2 = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath", null);
+                if (r2 != null) roots.Add(r2.ToString().Replace('/', '\\'));
+            }
+            catch { }
+            try
+            {
+                object r3 = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Valve\Steam", "InstallPath", null);
+                if (r3 != null) roots.Add(r3.ToString().Replace('/', '\\'));
+            }
+            catch { }
+
+            string[] commonDrives = new string[] { "C:", "D:", "E:", "F:", "G:" };
+            for (int d = 0; d < commonDrives.Length; d++)
+            {
+                roots.Add(commonDrives[d] + @"\Program Files (x86)\Steam");
+                roots.Add(commonDrives[d] + @"\Steam");
+                roots.Add(commonDrives[d] + @"\SteamLibrary");
+            }
+
+            HashSet<string> libraries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < roots.Count; i++)
+            {
+                string st = (roots[i] ?? "").Trim().TrimEnd('\\');
+                if (string.IsNullOrEmpty(st)) continue;
+                libraries.Add(st);
+                try
+                {
+                    string vdf = Path.Combine(st, @"steamapps\libraryfolders.vdf");
+                    if (File.Exists(vdf))
+                    {
+                        string content = File.ReadAllText(vdf, Encoding.UTF8);
+                        MatchCollection ms = Regex.Matches(content, "\"path\"\\s+\"([^\"]+)\"", RegexOptions.IgnoreCase);
+                        foreach (Match m in ms)
+                        {
+                            string lp = m.Groups[1].Value.Replace("\\\\", "\\").Trim().TrimEnd('\\');
+                            if (!string.IsNullOrEmpty(lp)) libraries.Add(lp);
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            foreach (string lib in libraries)
+            {
+                string cfgDir = Path.Combine(lib, @"steamapps\common\Counter-Strike Global Offensive\game\csgo\cfg");
+                if (Directory.Exists(cfgDir)) return cfgDir;
+            }
+            return "";
+        }
+
+        private void PushGsiStatusToDash(string message)
+        {
+            string cfgDir = DetectCs2CfgDirectory();
+            string cfgFile = string.IsNullOrEmpty(cfgDir) ? "" : Path.Combine(cfgDir, "gamestate_integration_leetifystats.cfg");
+            bool installed = !string.IsNullOrEmpty(cfgFile) && File.Exists(cfgFile);
+            PostToDash(new Dictionary<string, object>
+            {
+                { "type", "gsiStatus" },
+                { "listening", gsiRunning },
+                { "port", GSI_PORT },
+                { "cfgInstalled", installed },
+                { "cfgPath", installed ? cfgFile : cfgDir },
+                { "text", currentLang == "en" ? TranslateStatusToEn(message ?? "") : (message ?? "") }
+            });
+        }
+
+        private void InstallCs2GsiConfig(bool forcePickFolder)
+        {
+            try
+            {
+                string cfgDir = forcePickFolder ? "" : DetectCs2CfgDirectory();
+                if (string.IsNullOrEmpty(cfgDir))
+                {
+                    using (FolderBrowserDialog fbd = new FolderBrowserDialog())
+                    {
+                        fbd.Description = currentLang == "en"
+                            ? "Select CS2 cfg folder (...\\Counter-Strike Global Offensive\\game\\csgo\\cfg)"
+                            : "請選擇 CS2 的 cfg 資料夾（...\\Counter-Strike Global Offensive\\game\\csgo\\cfg）";
+                        if (fbd.ShowDialog(this) != DialogResult.OK || string.IsNullOrEmpty(fbd.SelectedPath))
+                        {
+                            PushGsiStatusToDash("已取消選擇 CS2 cfg 資料夾");
+                            return;
+                        }
+                        cfgDir = fbd.SelectedPath;
+                    }
+                }
+
+                string cfgPath = Path.Combine(cfgDir, "gamestate_integration_leetifystats.cfg");
+                string cfgContent =
+                    "\"LeetifyStatsPC Official GSI\"\r\n" +
+                    "{\r\n" +
+                    "  \"uri\" \"http://127.0.0.1:" + GSI_PORT.ToString() + "/\"\r\n" +
+                    "  \"timeout\" \"5.0\"\r\n" +
+                    "  \"buffer\" \"0.1\"\r\n" +
+                    "  \"throttle\" \"0.5\"\r\n" +
+                    "  \"heartbeat\" \"30.0\"\r\n" +
+                    "  \"data\"\r\n" +
+                    "  {\r\n" +
+                    "    \"provider\" \"1\"\r\n" +
+                    "    \"map\" \"1\"\r\n" +
+                    "    \"round\" \"1\"\r\n" +
+                    "    \"player_id\" \"1\"\r\n" +
+                    "    \"player_state\" \"1\"\r\n" +
+                    "    \"player_match_stats\" \"1\"\r\n" +
+                    "  }\r\n" +
+                    "}\r\n";
+
+                File.WriteAllText(cfgPath, cfgContent, new UTF8Encoding(false));
+                PushGsiStatusToDash("已成功安裝 CS2 GSI 設定檔！重開 CS2 後即自動啟用即時比分與完賽同步。");
+                SetStatus("已安裝 CS2 GSI 設定檔：" + cfgPath);
+            }
+            catch (Exception ex)
+            {
+                PushGsiStatusToDash("安裝 CS2 GSI 設定檔失敗：" + ex.Message);
+            }
+        }
+
+        private void StartGsiListener()
+        {
+            if (gsiRunning) return;
+            try
+            {
+                gsiCts = new CancellationTokenSource();
+                gsiListener = new TcpListener(IPAddress.Loopback, GSI_PORT);
+                gsiListener.Start();
+                gsiRunning = true;
+                CancellationToken ct = gsiCts.Token;
+                Task.Run(async delegate { await GsiAcceptLoopAsync(ct); });
+            }
+            catch
+            {
+                gsiRunning = false;
+            }
+        }
+
+        private void StopGsiListener()
+        {
+            gsiRunning = false;
+            try { if (gsiCts != null) gsiCts.Cancel(); } catch { }
+            try { if (gsiListener != null) gsiListener.Stop(); } catch { }
+        }
+
+        private async Task GsiAcceptLoopAsync(CancellationToken ct)
+        {
+            while (!ct.IsCancellationRequested && gsiRunning)
+            {
+                bool failed = false;
+                try
+                {
+                    TcpClient client = await gsiListener.AcceptTcpClientAsync();
+                    var _ = Task.Run(async delegate { await HandleGsiClientAsync(client); });
+                }
+                catch
+                {
+                    if (ct.IsCancellationRequested || !gsiRunning) break;
+                    failed = true;
+                }
+                if (failed)
+                {
+                    try { await Task.Delay(300, ct); } catch { break; }
+                }
+            }
+        }
+
+        private static string ReadAsciiLine(NetworkStream stream)
+        {
+            MemoryStream ms = new MemoryStream();
+            while (true)
+            {
+                int b = stream.ReadByte();
+                if (b < 0) break;
+                if (b == '\n') break;
+                if (b != '\r') ms.WriteByte((byte)b);
+                if (ms.Length > 8192) break;
+            }
+            return Encoding.ASCII.GetString(ms.ToArray());
+        }
+
+        private async Task HandleGsiClientAsync(TcpClient client)
+        {
+            using (client)
+            {
+                try
+                {
+                    client.ReceiveTimeout = 4000;
+                    client.SendTimeout = 4000;
+                    using (NetworkStream ns = client.GetStream())
+                    {
+                        string reqLine = ReadAsciiLine(ns);
+                        if (string.IsNullOrEmpty(reqLine)) return;
+
+                        int contentLength = 0;
+                        bool expectContinue = false;
+                        while (true)
+                        {
+                            string hdr = ReadAsciiLine(ns);
+                            if (string.IsNullOrEmpty(hdr)) break;
+                            int colon = hdr.IndexOf(':');
+                            if (colon > 0)
+                            {
+                                string k = hdr.Substring(0, colon).Trim();
+                                string v = hdr.Substring(colon + 1).Trim();
+                                if (string.Equals(k, "Content-Length", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    int.TryParse(v, out contentLength);
+                                }
+                                else if (string.Equals(k, "Expect", StringComparison.OrdinalIgnoreCase) &&
+                                         v.IndexOf("100-continue", StringComparison.OrdinalIgnoreCase) >= 0)
+                                {
+                                    expectContinue = true;
+                                }
+                            }
+                        }
+
+                        if (expectContinue)
+                        {
+                            byte[] cont = Encoding.ASCII.GetBytes("HTTP/1.1 100 Continue\r\n\r\n");
+                            await ns.WriteAsync(cont, 0, cont.Length);
+                            await ns.FlushAsync();
+                        }
+
+                        string body = "";
+                        if (contentLength > 0 && contentLength < 1024 * 1024)
+                        {
+                            byte[] buf = new byte[contentLength];
+                            int got = 0;
+                            while (got < contentLength)
+                            {
+                                int n = await ns.ReadAsync(buf, got, contentLength - got);
+                                if (n <= 0) break;
+                                got += n;
+                            }
+                            body = Encoding.UTF8.GetString(buf, 0, got);
+                        }
+
+                        byte[] respBytes = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK");
+                        await ns.WriteAsync(respBytes, 0, respBytes.Length);
+                        await ns.FlushAsync();
+
+                        if (!string.IsNullOrEmpty(body))
+                        {
+                            ProcessGsiPayload(body);
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+
+        private void ProcessGsiPayload(string json)
+        {
+            try
+            {
+                Dictionary<string, object> root = jss.DeserializeObject(json) as Dictionary<string, object>;
+                if (root == null) return;
+
+                Dictionary<string, object> map = root.ContainsKey("map") ? root["map"] as Dictionary<string, object> : null;
+                Dictionary<string, object> round = root.ContainsKey("round") ? root["round"] as Dictionary<string, object> : null;
+                Dictionary<string, object> player = root.ContainsKey("player") ? root["player"] as Dictionary<string, object> : null;
+
+                if (map == null)
+                {
+                    if (!string.IsNullOrEmpty(lastGsiSig))
+                    {
+                        lastGsiSig = "";
+                        lastGsiMapPhase = "";
+                        PostToDash(new Dictionary<string, object> { { "type", "gsiState" }, { "active", false } });
+                    }
+                    return;
+                }
+
+                string mapName = GetStr(map, "name");
+                string mapPhase = GetStr(map, "phase").ToLowerInvariant();
+                int roundNum = GetInt(map, "round", 0);
+                Dictionary<string, object> ctObj = map.ContainsKey("team_ct") ? map["team_ct"] as Dictionary<string, object> : null;
+                Dictionary<string, object> tObj = map.ContainsKey("team_t") ? map["team_t"] as Dictionary<string, object> : null;
+                int ctScore = GetInt(ctObj, "score", 0);
+                int tScore = GetInt(tObj, "score", 0);
+                string roundPhase = GetStr(round, "phase").ToLowerInvariant();
+
+                string pName = GetStr(player, "name");
+                string pTeam = GetStr(player, "team").ToUpperInvariant();
+                Dictionary<string, object> pStats = player != null && player.ContainsKey("match_stats") ? player["match_stats"] as Dictionary<string, object> : null;
+                Dictionary<string, object> pState = player != null && player.ContainsKey("state") ? player["state"] as Dictionary<string, object> : null;
+                int kills = GetInt(pStats, "kills", 0);
+                int deaths = GetInt(pStats, "deaths", 0);
+                int assists = GetInt(pStats, "assists", 0);
+                int mvps = GetInt(pStats, "mvps", 0);
+                int hp = GetInt(pState, "health", 0);
+                int equip = GetInt(pState, "equip_value", 0);
+
+                // Schedule automatic post-match Leetify sync when CS2 match finishes
+                if (mapPhase == "gameover" && lastGsiMapPhase != "gameover" && !gsiPostMatchSyncScheduled)
+                {
+                    gsiPostMatchSyncScheduled = true;
+                    Task.Run(async delegate
+                    {
+                        try
+                        {
+                            await Task.Delay(25000);
+                            if (!string.IsNullOrEmpty(currentSteam64))
+                            {
+                                this.BeginInvoke(new Action(async delegate { await SyncUserAsync(true); }));
+                            }
+                            await Task.Delay(50000);
+                            if (!string.IsNullOrEmpty(currentSteam64))
+                            {
+                                this.BeginInvoke(new Action(async delegate { await SyncUserAsync(true); }));
+                            }
+                        }
+                        catch { }
+                    });
+                }
+                else if (mapPhase == "live" || mapPhase == "warmup")
+                {
+                    gsiPostMatchSyncScheduled = false;
+                }
+                lastGsiMapPhase = mapPhase;
+
+                string sig = mapName + "|" + mapPhase + "|" + roundNum.ToString() + "|" + ctScore.ToString() + ":" + tScore.ToString() + "|" + kills.ToString() + "/" + deaths.ToString() + "/" + assists.ToString() + "|" + hp.ToString();
+                if (sig == lastGsiSig && (DateTime.UtcNow - lastGsiPushUtc).TotalMilliseconds < 1200) return;
+                lastGsiSig = sig;
+                lastGsiPushUtc = DateTime.UtcNow;
+
+                PostToDash(new Dictionary<string, object>
+                {
+                    { "type", "gsiState" },
+                    { "active", true },
+                    { "map", mapName },
+                    { "phase", mapPhase },
+                    { "roundPhase", roundPhase },
+                    { "round", roundNum },
+                    { "ctScore", ctScore },
+                    { "tScore", tScore },
+                    { "playerName", pName },
+                    { "playerTeam", pTeam },
+                    { "kills", kills },
+                    { "deaths", deaths },
+                    { "assists", assists },
+                    { "mvps", mvps },
+                    { "health", hp },
+                    { "equipValue", equip }
+                });
+            }
+            catch { }
         }
 
         private void EnsureDefaultPrefsFile()
@@ -2133,6 +2719,8 @@ namespace LeetifyStatsPC
                 { "autoUpdateEnabled", autoUpdateEnabled },
                 { "hasUpdate", pendingHasUpdate },
                 { "latestTag", pendingRemoteSha ?? "" },
+                { "latestBuildId", pendingBuildId ?? "" },
+                { "isHotfix", pendingIsHotfix },
                 { "checking", isCheckingUpdate },
                 { "applying", isApplyingUpdate },
                 { "needsElevation", !writable },
@@ -2163,6 +2751,8 @@ namespace LeetifyStatsPC
             {
                 string remoteTag = "";
                 string zipUrl = GetLatestReleaseZipFallbackUrl();
+                string remoteDashSha = "";
+                string remoteExeSha = "";
                 using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, GetLatestReleaseApiUrl()))
                 {
                     req.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json");
@@ -2184,10 +2774,19 @@ namespace LeetifyStatsPC
                                         if (am == null) continue;
                                         string aname = GetStr(am, "name");
                                         string aurl = GetStr(am, "browser_download_url");
+                                        string adigest = GetStr(am, "digest").Trim();
+                                        if (adigest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+                                            adigest = adigest.Substring(7).Trim();
+
+                                        if (string.Equals(aname, "dashboard.html", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(adigest))
+                                            remoteDashSha = adigest;
+                                        else if (string.Equals(aname, "LeetifyStatsPC.exe", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(adigest))
+                                            remoteExeSha = adigest;
+
                                         if (!string.IsNullOrEmpty(aurl) && aname.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                                         {
-                                            zipUrl = aurl;
-                                            if (aname.IndexOf("Download_This", StringComparison.OrdinalIgnoreCase) >= 0) break;
+                                            if (aname.IndexOf("Download_This", StringComparison.OrdinalIgnoreCase) >= 0 || zipUrl == GetLatestReleaseZipFallbackUrl())
+                                                zipUrl = aurl;
                                         }
                                     }
                                 }
@@ -2204,15 +2803,28 @@ namespace LeetifyStatsPC
                     return;
                 }
 
+                string localDashSha = ComputeFileSha256Hex(Path.Combine(appDir, "dashboard.html"));
+                string localExeSha = ComputeFileSha256Hex(Application.ExecutablePath);
+                bool tagDiff = !string.Equals(remoteTag, APP_VERSION, StringComparison.OrdinalIgnoreCase);
+                bool dashDiff = !string.IsNullOrEmpty(remoteDashSha) && !string.IsNullOrEmpty(localDashSha) && !string.Equals(remoteDashSha, localDashSha, StringComparison.OrdinalIgnoreCase);
+                bool exeDiff = !string.IsNullOrEmpty(remoteExeSha) && !string.IsNullOrEmpty(localExeSha) && !string.Equals(remoteExeSha, localExeSha, StringComparison.OrdinalIgnoreCase);
+                bool foundNew = tagDiff || dashDiff || exeDiff;
+
+                string shortHash = !string.IsNullOrEmpty(remoteDashSha) && remoteDashSha.Length >= 7
+                    ? remoteDashSha.Substring(0, 7)
+                    : (!string.IsNullOrEmpty(remoteExeSha) && remoteExeSha.Length >= 7 ? remoteExeSha.Substring(0, 7) : "");
+
                 pendingRemoteSha = remoteTag;
+                pendingBuildId = string.IsNullOrEmpty(shortHash) ? remoteTag : (remoteTag + "-" + shortHash);
+                pendingIsHotfix = !tagDiff && foundNew;
                 pendingDownloadUrl = zipUrl;
-                bool foundNew = !string.Equals(remoteTag, APP_VERSION, StringComparison.OrdinalIgnoreCase);
                 pendingHasUpdate = foundNew;
 
                 if (foundNew)
                 {
-                    PushUpdateStateToDash("發現 GitHub 新版本（" + remoteTag + "），點擊即可保留本機資料一鍵升級");
-                    SetStatus("發現 GitHub 新版本 " + remoteTag);
+                    string lbl = pendingIsHotfix ? (remoteTag + " 熱修更新") : remoteTag;
+                    PushUpdateStateToDash("發現 GitHub 新版本（" + lbl + "），點擊即可保留本機資料一鍵升級");
+                    SetStatus("發現 GitHub 新版本 " + lbl);
                     if (isAuto && autoUpdateEnabled)
                     {
                         await ApplyGitUpdateAsync();
@@ -2427,6 +3039,7 @@ namespace LeetifyStatsPC
                     return;
                 }
 
+                allowRealExit = true;
                 Application.Exit();
             }
             catch (Exception ex)
@@ -2693,6 +3306,12 @@ namespace LeetifyStatsPC
                     return;
                 }
 
+                string newTopId = GetMatchId(matches[0] as Dictionary<string, object>);
+                bool isBrandNewMatch = !string.IsNullOrEmpty(lastNotifiedTopMatchId) &&
+                                       !string.IsNullOrEmpty(newTopId) &&
+                                       !string.Equals(newTopId, lastNotifiedTopMatchId, StringComparison.OrdinalIgnoreCase);
+                if (!string.IsNullOrEmpty(newTopId)) lastNotifiedTopMatchId = newTopId;
+
                 currentMatches = matches;
                 currentMatchIndex = 0;
 
@@ -2706,6 +3325,10 @@ namespace LeetifyStatsPC
                 }
 
                 await LoadAndDisplayMatchAsync(currentMatches, 0, false);
+                if (isBrandNewMatch && matchNotifyEnabled && currentMatches.Count > 0)
+                {
+                    NotifyNewMatch(currentMatches[0] as Dictionary<string, object>);
+                }
             }
             catch (Exception ex)
             {
@@ -4037,6 +4660,172 @@ namespace LeetifyStatsPC
             return set.ToList();
         }
 
+        private void NotifyNewMatch(Dictionary<string, object> m)
+        {
+            if (m == null) return;
+            try
+            {
+                string map = GetStr(m, "map_name");
+                if (string.IsNullOrEmpty(map)) map = GetStr(m, "mapName");
+                map = Regex.Replace(map, "^de_|^cs_", "", RegexOptions.IgnoreCase).ToUpperInvariant();
+                if (string.IsNullOrEmpty(map)) map = "CS2";
+
+                object[] stats = GetMatchStatsArray(m);
+                int myTeam = -1;
+                int kills = 0, deaths = 0, assists = 0;
+                double rating = 0;
+                if (stats != null)
+                {
+                    for (int i = 0; i < stats.Length; i++)
+                    {
+                        Dictionary<string, object> p = stats[i] as Dictionary<string, object>;
+                        if (p == null) continue;
+                        string psid = GetStr(p, "steam64_id");
+                        if (string.IsNullOrEmpty(psid)) psid = GetStr(p, "steam64Id");
+                        if (string.Equals(psid, currentSteam64, StringComparison.OrdinalIgnoreCase))
+                        {
+                            myTeam = GetInt(p, "initial_team_number", GetInt(p, "team_number", -1));
+                            kills = GetInt(p, "total_kills", GetInt(p, "kills", 0));
+                            deaths = GetInt(p, "total_deaths", GetInt(p, "deaths", 0));
+                            assists = GetInt(p, "total_assists", GetInt(p, "assists", 0));
+                            rating = GetDouble(p, "leetify_rating", GetDouble(p, "leetifyRating", 0));
+                            if (rating != 0 && Math.Abs(rating) <= 1.2) rating *= 100.0;
+                            break;
+                        }
+                    }
+                }
+
+                int mySc = 0, enSc = 0;
+                object[] ts = GetArray(m, "team_scores") ?? GetArray(m, "teamScores");
+                if (ts != null)
+                {
+                    for (int i = 0; i < ts.Length; i++)
+                    {
+                        Dictionary<string, object> t = ts[i] as Dictionary<string, object>;
+                        if (t == null) continue;
+                        int tn = GetInt(t, "team_number", GetInt(t, "teamNumber", -1));
+                        int sc = GetInt(t, "score", 0);
+                        if (tn == myTeam) mySc = sc;
+                        else if (tn >= 0) enSc = sc;
+                    }
+                }
+
+                string res = mySc > enSc ? "WIN" : (mySc < enSc ? "LOSS" : "DRAW");
+                string ratStr = (rating >= 0 ? "+" : "") + rating.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+                bool en = currentLang == "en";
+                string title = en ? ("New Match Synced · " + map) : ("新對局已同步 · " + map);
+                string body = map + " " + mySc.ToString() + ":" + enSc.ToString() + " " + res +
+                              " · Rating " + ratStr + " · K/D/A " + kills.ToString() + "/" + deaths.ToString() + "/" + assists.ToString();
+
+                ShowTrayBalloon(title, body);
+                PostToDash(new Dictionary<string, object> { { "type", "newMatchToast" }, { "title", title }, { "text", body } });
+            }
+            catch { }
+        }
+
+        private Dictionary<string, object> BuildEncounterStatsMap()
+        {
+            Dictionary<string, object> result = new Dictionary<string, object>();
+            string focusSid = string.IsNullOrEmpty(viewingFriendSid) ? currentSteam64 : viewingFriendSid;
+            if (string.IsNullOrEmpty(focusSid)) return result;
+
+            List<Dictionary<string, object>> cachedList = new List<Dictionary<string, object>>();
+            lock (cacheLock)
+            {
+                foreach (Dictionary<string, object> cm in matchCache.Values)
+                {
+                    cachedList.Add(cm);
+                }
+            }
+
+            Dictionary<string, int[]> counts = new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> lastMaps = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            for (int i = 0; i < cachedList.Count; i++)
+            {
+                Dictionary<string, object> m = cachedList[i];
+                if (!IsFullMatchRoster(m)) continue;
+                string mid = GetMatchId(m);
+                if (!string.IsNullOrEmpty(currentMatchId) && string.Equals(mid, currentMatchId, StringComparison.OrdinalIgnoreCase)) continue;
+
+                object[] stats = GetMatchStatsArray(m);
+                if (stats == null) continue;
+
+                int focusTeam = -1;
+                for (int j = 0; j < stats.Length; j++)
+                {
+                    Dictionary<string, object> p = stats[j] as Dictionary<string, object>;
+                    if (p == null) continue;
+                    string psid = GetStr(p, "steam64_id");
+                    if (string.IsNullOrEmpty(psid)) psid = GetStr(p, "steam64Id");
+                    if (string.Equals(psid, focusSid, StringComparison.OrdinalIgnoreCase))
+                    {
+                        focusTeam = GetInt(p, "initial_team_number", GetInt(p, "team_number", -1));
+                        break;
+                    }
+                }
+                if (focusTeam < 0) continue;
+
+                int mySc = 0, enSc = 0;
+                object[] ts = GetArray(m, "team_scores") ?? GetArray(m, "teamScores");
+                if (ts != null)
+                {
+                    for (int k = 0; k < ts.Length; k++)
+                    {
+                        Dictionary<string, object> t = ts[k] as Dictionary<string, object>;
+                        if (t == null) continue;
+                        int tn = GetInt(t, "team_number", GetInt(t, "teamNumber", -1));
+                        int sc = GetInt(t, "score", 0);
+                        if (tn == focusTeam) mySc = sc;
+                        else if (tn >= 0) enSc = sc;
+                    }
+                }
+                bool focusWon = mySc > enSc;
+                string mp = GetStr(m, "map_name");
+                if (string.IsNullOrEmpty(mp)) mp = GetStr(m, "mapName");
+                mp = Regex.Replace(mp, "^de_|^cs_", "", RegexOptions.IgnoreCase).ToUpperInvariant();
+
+                for (int j = 0; j < stats.Length; j++)
+                {
+                    Dictionary<string, object> p = stats[j] as Dictionary<string, object>;
+                    if (p == null) continue;
+                    string psid = GetStr(p, "steam64_id");
+                    if (string.IsNullOrEmpty(psid)) psid = GetStr(p, "steam64Id");
+                    if (string.IsNullOrEmpty(psid) || string.Equals(psid, focusSid, StringComparison.OrdinalIgnoreCase)) continue;
+                    int pt = GetInt(p, "initial_team_number", GetInt(p, "team_number", -1));
+                    if (pt < 0) continue;
+
+                    if (!counts.ContainsKey(psid)) counts[psid] = new int[4]; // [allyM, allyW, enemyM, enemyW]
+                    int[] arr = counts[psid];
+                    if (pt == focusTeam)
+                    {
+                        arr[0]++;
+                        if (focusWon) arr[1]++;
+                    }
+                    else
+                    {
+                        arr[2]++;
+                        if (focusWon) arr[3]++;
+                    }
+                    if (!string.IsNullOrEmpty(mp)) lastMaps[psid] = mp;
+                }
+            }
+
+            foreach (var kv in counts)
+            {
+                int[] arr = kv.Value;
+                result[kv.Key] = new Dictionary<string, object>
+                {
+                    { "allyM", arr[0] },
+                    { "allyW", arr[1] },
+                    { "enemyM", arr[2] },
+                    { "enemyW", arr[3] },
+                    { "lastMap", lastMaps.ContainsKey(kv.Key) ? lastMaps[kv.Key] : "" }
+                };
+            }
+            return result;
+        }
+
         private void PushDataToDash()
         {
             Dictionary<string, object> profsCopy = new Dictionary<string, object>();
@@ -4067,6 +4856,7 @@ namespace LeetifyStatsPC
                 { "profiles", profsCopy },
                 { "matchAU", auCopy },
                 { "matchHistoryAU", histAuCopy },
+                { "encounters", BuildEncounterStatsMap() },
                 { "currentMatchIndex", currentMatchIndex }
             });
         }
@@ -4104,6 +4894,14 @@ namespace LeetifyStatsPC
             if (string.IsNullOrEmpty(text)) return "";
             string s = text;
             string[,] map = new string[,] {
+                { "已成功安裝 CS2 GSI 設定檔！重開 CS2 後即自動啟用即時比分與完賽同步。", "CS2 GSI config installed! Restart CS2 to enable live scores & auto post-match sync." },
+                { "安裝 CS2 GSI 設定檔失敗：", "Failed to install CS2 GSI config: " },
+                { "已取消選擇 CS2 cfg 資料夾", "CS2 cfg folder selection cancelled." },
+                { "已安裝 CS2 GSI 設定檔：", "CS2 GSI config installed: " },
+                { "已複製戰績分享圖卡 PNG 至剪貼簿", "Copied share PNG card to clipboard" },
+                { "複製圖卡失敗：", "Failed to copy share PNG: " },
+                { "圖片資料為空", "Empty image data" },
+                { " 熱修更新", " Hotfix" },
                 { "網址不可為空", "URL cannot be empty." },
                 { "無法讀取 Tenor 頁面 ", "Failed to fetch Tenor page " },
                 { "在此 Tenor 連結中找不到可播放的 GIF 或 MP4 直連網址", "No playable GIF or MP4 direct URL found in this Tenor link." },
@@ -4262,6 +5060,8 @@ namespace LeetifyStatsPC
                 if (!string.IsNullOrEmpty(lg)) currentLang = lg;
                 autoUpdateEnabled = GetBool(d, "autoUpdate", false);
                 lastUpdateSha = GetStr(d, "lastUpdateSha");
+                minimizeToTray = GetBool(d, "minimizeToTray", true);
+                matchNotifyEnabled = GetBool(d, "matchNotifyEnabled", true);
             }
             catch { }
         }
@@ -4277,7 +5077,9 @@ namespace LeetifyStatsPC
                     { "apiKey", currentApiKey },
                     { "lang", currentLang },
                     { "autoUpdate", autoUpdateEnabled },
-                    { "lastUpdateSha", lastUpdateSha }
+                    { "lastUpdateSha", lastUpdateSha },
+                    { "minimizeToTray", minimizeToTray },
+                    { "matchNotifyEnabled", matchNotifyEnabled }
                 };
                 File.WriteAllText(sessionPath, jss.Serialize(d), Encoding.UTF8);
             }
