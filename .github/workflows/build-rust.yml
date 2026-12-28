@@ -62,9 +62,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $notes = @"
-          > [!TIP]
-          > **Standalone Native Rust Edition (`V4-Rust`)** — compiled with Rust + MSVC + `webview2-com` on GitHub Actions (`windows-latest`). Zero .NET dependency, single native executable, **zero personal data**.
-          > This release sits **alongside** C# `V4` (does not overwrite `V4`).
+          > [!WARNING]
+          > **實驗性版本（Experimental / Pre-release）** — 此為開發測試中的原生 Rust 版本（`V4-Rust`），**一般使用者請下載正式版 `V4`（C# WinForms）**。
+          > Experimental native Rust edition (`V4-Rust`). For regular users, please download the official **`V4`** release instead.
 
           ## Fresh Install
           1. Download **`aa_Download_This_LeetifyStatsPC_V4_Rust.zip`** from **Assets** below.
@@ -94,7 +94,7 @@ jobs:
               dist_v4_rust/app.ico `
               rust/assets/Upgrade_to_V4_Rust_KeepData.bat `
               --clobber
-            gh release edit V4-Rust --title "LeetifyStatsPC V4-Rust (Native Rust Edition)" --notes-file v4_rust_notes.md
+            gh release edit V4-Rust --prerelease --title "LeetifyStatsPC V4-Rust (Experimental / Pre-release)" --notes-file v4_rust_notes.md
           } else {
             gh release create V4-Rust `
               aa_Download_This_LeetifyStatsPC_V4_Rust.zip `
@@ -102,7 +102,8 @@ jobs:
               dist_v4_rust/dashboard.html `
               dist_v4_rust/app.ico `
               rust/assets/Upgrade_to_V4_Rust_KeepData.bat `
-              --title "LeetifyStatsPC V4-Rust (Native Rust Edition)" `
+              --prerelease `
+              --title "LeetifyStatsPC V4-Rust (Experimental / Pre-release)" `
               --latest=false `
               --notes-file v4_rust_notes.md
           }
