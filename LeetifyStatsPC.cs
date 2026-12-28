@@ -148,6 +148,7 @@ namespace LeetifyStatsPC
         private string capturedBearerToken = "";
         private bool lastPublicApiUnauthorized = false;
         private bool retriedSyncAfterToken = false;
+        private readonly HashSet<string> steamAvatarAttempted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         private List<object> currentMatches = new List<object>();
         private List<object> friendMatches = new List<object>();
@@ -1940,7 +1941,8 @@ namespace LeetifyStatsPC
                 btnLogin.BackColor = Color.FromArgb(32, 46, 40);
                 btnLogin.ForeColor = Color.FromArgb(120, 240, 180);
                 Dictionary<string, object> myProf = GetCachedProfile(currentSteam64);
-                string avUrl = myProf != null ? GetStr(myProf, "steamAvatarUrl") : "";
+                string avUrl = myProf != null ? NormalizeAvatarUrl(GetStr(myProf, "steamAvatarUrl")) : "";
+                if (string.IsNullOrEmpty(avUrl) && myProf != null) avUrl = NormalizeAvatarUrl(GetStr(myProf, "avatar"));
                 if (!string.IsNullOrEmpty(avUrl) && avUrl != avatarLoadedUrl)
                 {
                     Task ignoredAv = LoadUserAvatarAsync(avUrl);
@@ -1955,12 +1957,24 @@ namespace LeetifyStatsPC
             }
         }
 
+        private static string NormalizeAvatarUrl(string url)
+        {
+            if (string.IsNullOrEmpty(url)) return "";
+            string u = url.Trim();
+            if (u.StartsWith("//")) u = "https:" + u;
+            else if (u.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) u = "https://" + u.Substring(7);
+            u = u.Replace("steamcdn-a.akamaihd.net/steamcommunity/public/images/avatars/", "avatars.fastly.steamstatic.com/");
+            return u;
+        }
+
         private async Task LoadUserAvatarAsync(string url)
         {
             try
             {
-                avatarLoadedUrl = url;
-                byte[] data = await http.GetByteArrayAsync(url);
+                string norm = NormalizeAvatarUrl(url);
+                if (string.IsNullOrEmpty(norm)) return;
+                avatarLoadedUrl = norm;
+                byte[] data = await http.GetByteArrayAsync(norm);
                 if (data == null || data.Length < 64) return;
                 MemoryStream ms = new MemoryStream(data);
                 Image img = Image.FromStream(ms);
@@ -1974,6 +1988,89 @@ namespace LeetifyStatsPC
                 }));
             }
             catch { }
+        }
+
+        private async Task FetchSteamAvatarFallbackAsync(string sid)
+        {
+            if (string.IsNullOrEmpty(sid) || !Regex.IsMatch(sid, @"^7656119\d{10}$")) return;
+            lock (steamAvatarAttempted)
+            {
+                if (steamAvatarAttempted.Contains(sid)) return;
+                steamAvatarAttempted.Add(sid);
+            }
+            Dictionary<string, object> existing = GetCachedProfile(sid);
+            if (existing != null)
+            {
+                string exAv = NormalizeAvatarUrl(GetStr(existing, "steamAvatarUrl"));
+                if (string.IsNullOrEmpty(exAv)) exAv = NormalizeAvatarUrl(GetStr(existing, "avatar"));
+                if (!string.IsNullOrEmpty(exAv)) return;
+            }
+            try
+            {
+                string xml = await http.GetStringAsync("https://steamcommunity.com/profiles/" + Uri.EscapeDataString(sid) + "/?xml=1");
+                if (string.IsNullOrEmpty(xml)) return;
+                Match mAv = Regex.Match(xml, @"<avatarFull><!\[CDATA\[([^\]]+)\]\]></avatarFull>", RegexOptions.IgnoreCase);
+                if (!mAv.Success) mAv = Regex.Match(xml, @"<avatarMedium><!\[CDATA\[([^\]]+)\]\]></avatarMedium>", RegexOptions.IgnoreCase);
+                if (!mAv.Success) return;
+                string av = NormalizeAvatarUrl(mAv.Groups[1].Value);
+                if (string.IsNullOrEmpty(av)) return;
+
+                string steamName = "";
+                Match mNm = Regex.Match(xml, @"<steamID><!\[CDATA\[([^\]]+)\]\]></steamID>", RegexOptions.IgnoreCase);
+                if (mNm.Success) steamName = mNm.Groups[1].Value.Trim();
+
+                Dictionary<string, object> updated;
+                lock (cacheLock)
+                {
+                    if (!profileCache.ContainsKey(sid) || profileCache[sid] == null)
+                        profileCache[sid] = new Dictionary<string, object>();
+                    updated = profileCache[sid];
+                    updated["steamAvatarUrl"] = av;
+                    updated["avatar"] = av;
+                    if (string.IsNullOrEmpty(GetStr(updated, "name")) && !string.IsNullOrEmpty(steamName))
+                        updated["name"] = steamName;
+                }
+                SaveDiskCaches();
+                if (string.Equals(sid, currentSteam64, StringComparison.OrdinalIgnoreCase))
+                {
+                    UpdateLoginButtonText();
+                }
+                PostToDash(new Dictionary<string, object>
+                {
+                    { "type", "profileUpdated" },
+                    { "steam64", sid },
+                    { "profile", updated }
+                });
+            }
+            catch { }
+        }
+
+        private void HydrateMissingAvatarsAsync(IEnumerable<string> sids)
+        {
+            if (sids == null) return;
+            List<string> list = new List<string>();
+            foreach (string raw in sids)
+            {
+                if (string.IsNullOrEmpty(raw) || !Regex.IsMatch(raw, @"^7656119\d{10}$")) continue;
+                Dictionary<string, object> cp = GetCachedProfile(raw);
+                string exAv = cp != null ? NormalizeAvatarUrl(GetStr(cp, "steamAvatarUrl")) : "";
+                if (string.IsNullOrEmpty(exAv) && cp != null) exAv = NormalizeAvatarUrl(GetStr(cp, "avatar"));
+                if (!string.IsNullOrEmpty(exAv)) continue;
+                lock (steamAvatarAttempted)
+                {
+                    if (steamAvatarAttempted.Contains(raw)) continue;
+                }
+                if (!list.Contains(raw)) list.Add(raw);
+            }
+            if (list.Count == 0) return;
+            var _bgAv = Task.Run(async delegate
+            {
+                foreach (string sid in list)
+                {
+                    await FetchSteamAvatarFallbackAsync(sid);
+                    await Task.Delay(250);
+                }
+            });
         }
 
         private void UpdateFetchAUButtonColor(string accentHex)
@@ -2149,6 +2246,7 @@ namespace LeetifyStatsPC
                     { "type", "friendsSummaryLoaded" },
                     { "profiles", cachedMap }
                 });
+                HydrateMissingAvatarsAsync(sids);
                 if (missing.Count > 0)
                 {
                     int limit = missing.Count > 12 ? 12 : missing.Count;
@@ -3845,6 +3943,22 @@ namespace LeetifyStatsPC
 
             PushDataToDash();
             SaveDiskCaches();
+            List<string> rosterSids = new List<string>();
+            object[] stArrAv = GetMatchStatsArray(m);
+            if (stArrAv != null)
+            {
+                foreach (object item in stArrAv)
+                {
+                    Dictionary<string, object> p = item as Dictionary<string, object>;
+                    if (p == null) continue;
+                    string psid = GetStr(p, "steam64_id");
+                    if (string.IsNullOrEmpty(psid)) psid = GetStr(p, "steam64Id");
+                    if (string.IsNullOrEmpty(psid)) psid = GetStr(p, "steam_id");
+                    if (!string.IsNullOrEmpty(psid)) rosterSids.Add(psid);
+                }
+            }
+            if (!string.IsNullOrEmpty(currentSteam64)) rosterSids.Add(currentSteam64);
+            HydrateMissingAvatarsAsync(rosterSids);
             SetStatus("✅ 對局已同步（零 Profile API 爆量；將自動從下方頁面 .inner 卡片與表格擷取 A/U）");
             if (string.IsNullOrEmpty(viewingFriendSid) && !string.IsNullOrEmpty(currentSteam64))
             {
@@ -4465,6 +4579,11 @@ namespace LeetifyStatsPC
             {
                 merged["_cachedAt"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 lock (cacheLock) { profileCache[sid] = merged; }
+            }
+            if (string.IsNullOrEmpty(NormalizeAvatarUrl(GetStr(merged, "steamAvatarUrl"))) &&
+                string.IsNullOrEmpty(NormalizeAvatarUrl(GetStr(merged, "avatar"))))
+            {
+                HydrateMissingAvatarsAsync(new[] { sid });
             }
             return merged;
         }
@@ -5854,8 +5973,15 @@ namespace LeetifyStatsPC
                 // Only fill missing display identity & bans; NEVER pollute merged["ranks"] (keeps Leetify row pure!)
                 if (string.IsNullOrEmpty(GetStr(merged, "name")) && ext.ContainsKey("name"))
                     merged["name"] = ext["name"];
-                if (string.IsNullOrEmpty(GetStr(merged, "avatar")) && ext.ContainsKey("avatar"))
-                    merged["avatar"] = ext["avatar"];
+                if (ext.ContainsKey("avatar"))
+                {
+                    string normAv = NormalizeAvatarUrl(GetStr(ext, "avatar"));
+                    if (!string.IsNullOrEmpty(normAv))
+                    {
+                        if (string.IsNullOrEmpty(GetStr(merged, "avatar"))) merged["avatar"] = normAv;
+                        if (string.IsNullOrEmpty(GetStr(merged, "steamAvatarUrl"))) merged["steamAvatarUrl"] = normAv;
+                    }
+                }
                 if (GetBool(ext, "banned", false))
                 {
                     List<object> bans = new List<object>();
