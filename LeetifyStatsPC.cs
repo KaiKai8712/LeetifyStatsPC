@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -33,7 +34,7 @@ namespace LeetifyStatsPC
         private const string APP_VERSION = "V4";
         private const string GITHUB_REPO_URL = "https://github.com/KaiKai8712/LeetifyStatsPC";
         private const string PUBLIC_API = "https://api-public.cs-prod.leetify.com";
-        private const string DEFAULT_API_KEY = "";
+        private static readonly HashSet<string> LegacyDefaultKeySha256 = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private const string LEETIFY_APP_URL = "https://leetify.com/app";
         private const string LEETIFY_MATCHES_URL = "https://leetify.com/app/matches/list";
         private const string LEETIFY_PROFILE_BASE = "https://leetify.com/app/profile/";
@@ -51,6 +52,8 @@ namespace LeetifyStatsPC
         private readonly string profileCachePath;
         private readonly string matchCachePath;
         private readonly string matchHistoryAUCachePath;
+        private readonly string errorLogPath;
+        private readonly object logLock = new object();
         private readonly string webDataDir;
         private readonly string mediaDir;
 
@@ -100,6 +103,8 @@ namespace LeetifyStatsPC
         private string pendingBuildId = "";
         private bool pendingIsHotfix = false;
         private string pendingDownloadUrl = "";
+        private string pendingExpectedDashSha = "";
+        private string pendingExpectedExeSha = "";
         private bool pendingHasUpdate = false;
 
         // Single-instance guard so re-opening app wakes existing window instead of spawning duplicate tray icons
@@ -143,7 +148,7 @@ namespace LeetifyStatsPC
 
         private string currentSteam64 = "";
         private string currentUserName = "";
-        private string currentApiKey = DEFAULT_API_KEY;
+        private string currentApiKey = "";
         private string currentLang = "zh";
         private string capturedBearerToken = "";
         private bool lastPublicApiUnauthorized = false;
@@ -245,6 +250,7 @@ namespace LeetifyStatsPC
             profileCachePath = Path.Combine(appDir, "cache_profiles_v2.json");
             matchCachePath = Path.Combine(appDir, "cache_matches_v2.json");
             matchHistoryAUCachePath = Path.Combine(appDir, "cache_match_au_v1.json");
+            errorLogPath = Path.Combine(appDir, "leetify_error.log");
             webDataDir = Path.Combine(appDir, "WebView2Data");
             mediaDir = Path.Combine(appDir, "media");
 
@@ -836,7 +842,7 @@ namespace LeetifyStatsPC
                 SetStatus("切回模式，立即同步最新對局...");
                 await SyncUserAsync(true);
             }
-            catch { }
+            catch (Exception ex) { LogError("RefreshOnModeReturnAsync", ex); }
         }
 
         private void FinishSplashAndShowMainUI()
@@ -882,7 +888,7 @@ namespace LeetifyStatsPC
                 SetStatus("自動同步最新對局紀錄中...");
                 await SyncUserAsync(true);
             }
-            catch { }
+            catch (Exception ex) { LogError("AutoSyncTickAsync", ex); }
         }
 
         private async void MainForm_Load(object sender, EventArgs e)
@@ -1901,7 +1907,7 @@ namespace LeetifyStatsPC
                     await OnLoggedInDetectedAsync(sid, name);
                 }
             }
-            catch { }
+            catch (Exception ex) { LogError("PollLoginStateAsync", ex); }
         }
 
         private async Task OnLoggedInDetectedAsync(string sid, string name)
@@ -1987,7 +1993,7 @@ namespace LeetifyStatsPC
                     }
                 }));
             }
-            catch { }
+            catch (Exception ex) { LogError("LoadUserAvatarAsync", ex); }
         }
 
         private async Task FetchSteamAvatarFallbackAsync(string sid)
@@ -2042,7 +2048,7 @@ namespace LeetifyStatsPC
                     { "profile", updated }
                 });
             }
-            catch { }
+            catch (Exception ex) { LogError("FetchSteamAvatarFallbackAsync", ex); }
         }
 
         private void HydrateMissingAvatarsAsync(IEnumerable<string> sids)
@@ -2469,10 +2475,10 @@ namespace LeetifyStatsPC
                     string json = GetStr(msg, "json");
                     if (!string.IsNullOrWhiteSpace(json))
                     {
-                        File.WriteAllText(prefsPath, json, new UTF8Encoding(false));
+                        WriteAllTextAtomic(prefsPath, json, new UTF8Encoding(false));
                     }
                 }
-                catch { }
+                catch (Exception ex) { LogError("savePrefs", ex); }
             }
             else if (action == "loadPrefs")
             {
@@ -2485,7 +2491,7 @@ namespace LeetifyStatsPC
                         { "json", json ?? "" }
                     });
                 }
-                catch { }
+                catch (Exception ex) { LogError("loadPrefs", ex); }
             }
             else if (action == "setAutoUpdate")
             {
@@ -2844,7 +2850,7 @@ namespace LeetifyStatsPC
                         }
                     }
                 }
-                catch { }
+                catch (Exception ex) { LogError("HandleGsiClientAsync", ex); }
             }
         }
 
@@ -2953,7 +2959,83 @@ namespace LeetifyStatsPC
                 if (!File.Exists(prefsPath))
                 {
                     string defJson = "{\"themeMode\":\"dark\",\"accent1\":\"#2962ff\",\"glassBg\":\"#0b1120\",\"lang\":\"zh\",\"autoSync\":true,\"syncIntervalMin\":3,\"autoUpdate\":false,\"splash\":{\"mode\":\"bw\",\"duration\":3000,\"url\":\"\",\"fileName\":\"\"}}";
-                    File.WriteAllText(prefsPath, defJson, new UTF8Encoding(false));
+                    WriteAllTextAtomic(prefsPath, defJson, new UTF8Encoding(false));
+                }
+            }
+            catch (Exception ex) { LogError("EnsureDefaultPrefsFile", ex); }
+        }
+
+        private static string ComputeTextSha256Hex(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(text));
+                StringBuilder sb = new StringBuilder(hash.Length * 2);
+                for (int i = 0; i < hash.Length; i++) sb.Append(hash[i].ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
+        private static void WriteAllTextAtomic(string path, string content, Encoding encoding)
+        {
+            string tmpPath = path + ".tmp." + Process.GetCurrentProcess().Id + "." + Guid.NewGuid().ToString("N");
+            try
+            {
+                File.WriteAllText(tmpPath, content, encoding);
+                if (File.Exists(path))
+                {
+                    try
+                    {
+                        File.Replace(tmpPath, path, null, true);
+                    }
+                    catch
+                    {
+                        File.Delete(path);
+                        File.Move(tmpPath, path);
+                    }
+                }
+                else
+                {
+                    File.Move(tmpPath, path);
+                }
+            }
+            catch
+            {
+                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+                throw;
+            }
+        }
+
+        private static string SanitizeLogText(string msg)
+        {
+            if (string.IsNullOrEmpty(msg)) return "";
+            string s = Regex.Replace(msg, @"Bearer\s+[A-Za-z0-9\-_\.=]+", "Bearer [REDACTED]", RegexOptions.IgnoreCase);
+            s = Regex.Replace(s, @"eyJ[A-Za-z0-9\-_]{12,}\.[A-Za-z0-9\-_]{12,}\.[A-Za-z0-9\-_]{6,}", "[JWT_REDACTED]");
+            s = Regex.Replace(s, @"(_leetify_key|apiKey|api_key)\s*[:=]\s*[^\s,;""']+", "$1=[REDACTED]", RegexOptions.IgnoreCase);
+            return s.Replace("\r", " ").Replace("\n", " ");
+        }
+
+        private void LogError(string tag, Exception ex)
+        {
+            if (string.IsNullOrEmpty(errorLogPath)) return;
+            try
+            {
+                lock (logLock)
+                {
+                    if (File.Exists(errorLogPath) && new FileInfo(errorLogPath).Length > 1024 * 1024)
+                    {
+                        string oldLog = errorLogPath + ".old";
+                        try
+                        {
+                            if (File.Exists(oldLog)) File.Delete(oldLog);
+                            File.Move(errorLogPath, oldLog);
+                        }
+                        catch { }
+                    }
+                    string detail = ex != null ? (ex.GetType().Name + ": " + SanitizeLogText(ex.Message)) : "Unknown error";
+                    string line = "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "] [" + tag + "] " + detail + Environment.NewLine;
+                    File.AppendAllText(errorLogPath, line, new UTF8Encoding(false));
                 }
             }
             catch { }
@@ -3091,6 +3173,8 @@ namespace LeetifyStatsPC
                 pendingBuildId = string.IsNullOrEmpty(shortHash) ? remoteTag : (remoteTag + "-" + shortHash);
                 pendingIsHotfix = !tagDiff && foundNew;
                 pendingDownloadUrl = zipUrl;
+                pendingExpectedDashSha = remoteDashSha;
+                pendingExpectedExeSha = remoteExeSha;
                 pendingHasUpdate = foundNew;
 
                 if (foundNew)
@@ -3127,7 +3211,7 @@ namespace LeetifyStatsPC
             try
             {
                 string dlUrl = pendingDownloadUrl;
-                if (string.IsNullOrEmpty(dlUrl))
+                if (string.IsNullOrEmpty(dlUrl) || string.IsNullOrEmpty(pendingExpectedDashSha) || string.IsNullOrEmpty(pendingExpectedExeSha))
                 {
                     try
                     {
@@ -3153,10 +3237,19 @@ namespace LeetifyStatsPC
                                                 if (am == null) continue;
                                                 string aname = GetStr(am, "name");
                                                 string aurl = GetStr(am, "browser_download_url");
-                                                if (!string.IsNullOrEmpty(aurl) && aname.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                                                string adigest = GetStr(am, "digest").Trim();
+                                                if (adigest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+                                                    adigest = adigest.Substring(7).Trim();
+
+                                                if (string.Equals(aname, "dashboard.html", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(adigest))
+                                                    pendingExpectedDashSha = adigest;
+                                                else if (string.Equals(aname, "LeetifyStatsPC.exe", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(adigest))
+                                                    pendingExpectedExeSha = adigest;
+
+                                                if (string.IsNullOrEmpty(dlUrl) && !string.IsNullOrEmpty(aurl) && aname.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                                                 {
                                                     dlUrl = aurl;
-                                                    if (aname.IndexOf("Download_This", StringComparison.OrdinalIgnoreCase) >= 0) break;
+                                                    if (aname.IndexOf("Download_This", StringComparison.OrdinalIgnoreCase) >= 0) { }
                                                 }
                                             }
                                         }
@@ -3165,18 +3258,19 @@ namespace LeetifyStatsPC
                             }
                         }
                     }
-                    catch { }
+                    catch (Exception metaEx) { LogError("ApplyGitUpdateAsync.Meta", metaEx); }
                 }
                 if (string.IsNullOrEmpty(dlUrl)) dlUrl = GetLatestReleaseZipFallbackUrl();
                 pendingDownloadUrl = dlUrl;
 
                 string zipPath = Path.Combine(Path.GetTempPath(), "LeetifyStatsPC_Update_" + DateTime.UtcNow.Ticks.ToString() + ".zip");
                 string stageDir = Path.Combine(Path.GetTempPath(), "LeetifyStatsPC_Stage_" + DateTime.UtcNow.Ticks.ToString());
+                string verifyDir = Path.Combine(Path.GetTempPath(), "LeetifyStatsPC_Verify_" + DateTime.UtcNow.Ticks.ToString());
 
                 using (HttpClient dlHttp = new HttpClient())
                 {
                     dlHttp.Timeout = TimeSpan.FromSeconds(90);
-                    dlHttp.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "LeetifyStatsPC/3.3");
+                    dlHttp.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "LeetifyStatsPC/4.0");
                     using (HttpResponseMessage resp = await dlHttp.GetAsync(dlUrl))
                     {
                         resp.EnsureSuccessStatusCode();
@@ -3187,6 +3281,63 @@ namespace LeetifyStatsPC
                         }
                         File.WriteAllBytes(zipPath, bytes);
                     }
+                }
+
+                // Verify SHA-256 digests of LeetifyStatsPC.exe and dashboard.html before touching any existing file
+                bool verifyOk = false;
+                string verifyErrZh = "更新檔 SHA-256 驗證失敗，已中止更新並清除暫存檔（未覆蓋任何程式檔案）。";
+                string verifyErrEn = "Update SHA-256 verification failed. Update aborted and temp files removed (no files were overwritten).";
+                try
+                {
+                    if (string.IsNullOrEmpty(pendingExpectedDashSha) || string.IsNullOrEmpty(pendingExpectedExeSha))
+                    {
+                        verifyErrZh = "缺少預期的 SHA-256 雜湊值（GitHub Release digest），已中止更新並清除暫存檔。";
+                        verifyErrEn = "Missing expected SHA-256 digest from GitHub Release. Update aborted and temp files removed.";
+                        LogError("ApplyGitUpdateAsync.Verify", new InvalidOperationException("Missing expected release asset SHA-256 digest."));
+                    }
+                    else
+                    {
+                        ZipFile.ExtractToDirectory(zipPath, verifyDir);
+                        string[] exeMatches = Directory.GetFiles(verifyDir, "LeetifyStatsPC.exe", SearchOption.AllDirectories);
+                        string[] dashMatches = Directory.GetFiles(verifyDir, "dashboard.html", SearchOption.AllDirectories);
+                        if (exeMatches.Length == 0 || dashMatches.Length == 0)
+                        {
+                            LogError("ApplyGitUpdateAsync.Verify", new FileNotFoundException("Missing LeetifyStatsPC.exe or dashboard.html inside downloaded ZIP."));
+                        }
+                        else
+                        {
+                            string actualExeSha = ComputeFileSha256Hex(exeMatches[0]);
+                            string actualDashSha = ComputeFileSha256Hex(dashMatches[0]);
+                            bool exeOk = string.Equals(actualExeSha, pendingExpectedExeSha, StringComparison.OrdinalIgnoreCase);
+                            bool dashOk = string.Equals(actualDashSha, pendingExpectedDashSha, StringComparison.OrdinalIgnoreCase);
+                            if (exeOk && dashOk)
+                            {
+                                verifyOk = true;
+                            }
+                            else
+                            {
+                                LogError("ApplyGitUpdateAsync.Verify", new InvalidDataException("SHA-256 mismatch (exeOk=" + exeOk + ", dashOk=" + dashOk + ")."));
+                            }
+                        }
+                    }
+                }
+                catch (Exception vex)
+                {
+                    LogError("ApplyGitUpdateAsync.Verify", vex);
+                }
+                finally
+                {
+                    try { if (Directory.Exists(verifyDir)) Directory.Delete(verifyDir, true); } catch { }
+                }
+
+                if (!verifyOk)
+                {
+                    try { if (File.Exists(zipPath)) File.Delete(zipPath); } catch { }
+                    isApplyingUpdate = false;
+                    string msgTxt = currentLang == "en" ? verifyErrEn : verifyErrZh;
+                    PushUpdateStateToDash(msgTxt);
+                    SetStatus(currentLang == "en" ? "Update aborted (SHA-256 verification failed)" : "更新已中止（SHA-256 驗證失敗）");
+                    return;
                 }
 
                 if (!string.IsNullOrEmpty(pendingRemoteSha)) lastUpdateSha = pendingRemoteSha;
@@ -4933,7 +5084,7 @@ namespace LeetifyStatsPC
                     }
                 }
             }
-            catch { return ""; }
+            catch (Exception ex) { LogError("HttpGetLeetifyWebPacedAsync", ex); return ""; }
             finally { apiGate.Release(); }
         }
 
@@ -5137,8 +5288,9 @@ namespace LeetifyStatsPC
                     }
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                LogError("HttpGetPublicPacedAsync", ex);
                 return "";
             }
             finally
@@ -5200,8 +5352,9 @@ namespace LeetifyStatsPC
                     }
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                LogError("HttpGetPublicPacedAsync", ex);
                 return "";
             }
             finally
@@ -5755,7 +5908,7 @@ namespace LeetifyStatsPC
                 string json = Encoding.UTF8.GetString(Convert.FromBase64String(payload));
                 TryHandleLoginJson(json);
             }
-            catch { }
+            catch (Exception ex) { LogError("TryExtractSteamFromJwt", ex); }
         }
 
         private void TryHandleLoginJson(string json)
@@ -5774,7 +5927,7 @@ namespace LeetifyStatsPC
                     if (string.IsNullOrEmpty(nm)) nm = GetStr(d, "username");
                 }
             }
-            catch { }
+            catch (Exception ex) { LogError("TryHandleLoginJson", ex); }
 
             if (string.IsNullOrEmpty(currentSteam64) || isLoggingInMode)
             {
@@ -5784,6 +5937,7 @@ namespace LeetifyStatsPC
 
         private void LoadSession()
         {
+            bool scrubbedLegacyKey = false;
             try
             {
                 if (!File.Exists(sessionPath)) return;
@@ -5792,7 +5946,19 @@ namespace LeetifyStatsPC
                 currentSteam64 = GetStr(d, "steam64");
                 currentUserName = GetStr(d, "userName");
                 string k = GetStr(d, "apiKey");
-                if (!string.IsNullOrEmpty(k)) currentApiKey = k;
+                if (!string.IsNullOrEmpty(k))
+                {
+                    string kHash = ComputeTextSha256Hex(k.Trim());
+                    if (LegacyDefaultKeySha256.Contains(kHash))
+                    {
+                        currentApiKey = "";
+                        scrubbedLegacyKey = true;
+                    }
+                    else
+                    {
+                        currentApiKey = k;
+                    }
+                }
                 string lg = GetStr(d, "lang");
                 if (!string.IsNullOrEmpty(lg)) currentLang = lg;
                 autoUpdateEnabled = GetBool(d, "autoUpdate", false);
@@ -5800,7 +5966,8 @@ namespace LeetifyStatsPC
                 minimizeToTray = GetBool(d, "minimizeToTray", true);
                 matchNotifyEnabled = GetBool(d, "matchNotifyEnabled", true);
             }
-            catch { }
+            catch (Exception ex) { LogError("LoadSession", ex); }
+            if (scrubbedLegacyKey) SaveSession();
         }
 
         private void SaveSession()
@@ -5818,9 +5985,9 @@ namespace LeetifyStatsPC
                     { "minimizeToTray", minimizeToTray },
                     { "matchNotifyEnabled", matchNotifyEnabled }
                 };
-                File.WriteAllText(sessionPath, jss.Serialize(d), Encoding.UTF8);
+                WriteAllTextAtomic(sessionPath, jss.Serialize(d), Encoding.UTF8);
             }
-            catch { }
+            catch (Exception ex) { LogError("SaveSession", ex); }
         }
 
         private void LoadDiskCaches()
@@ -5868,7 +6035,7 @@ namespace LeetifyStatsPC
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { LogError("LoadDiskCaches", ex); }
         }
 
         private void SaveDiskCaches()
@@ -5877,12 +6044,12 @@ namespace LeetifyStatsPC
             {
                 lock (cacheLock)
                 {
-                    File.WriteAllText(profileCachePath, jss.Serialize(profileCache), Encoding.UTF8);
-                    File.WriteAllText(matchCachePath, jss.Serialize(matchCache), Encoding.UTF8);
-                    File.WriteAllText(matchHistoryAUCachePath, jss.Serialize(matchHistoryAU), Encoding.UTF8);
+                    WriteAllTextAtomic(profileCachePath, jss.Serialize(profileCache), Encoding.UTF8);
+                    WriteAllTextAtomic(matchCachePath, jss.Serialize(matchCache), Encoding.UTF8);
+                    WriteAllTextAtomic(matchHistoryAUCachePath, jss.Serialize(matchHistoryAU), Encoding.UTF8);
                 }
             }
-            catch { }
+            catch (Exception ex) { LogError("SaveDiskCaches", ex); }
         }
 
         private static void SanitizeLegacyExternalProfilePollution(Dictionary<string, object> prof)
