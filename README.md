@@ -29,6 +29,17 @@ LeetifyStatsPC 是一個給 **CS2（Counter-Strike 2）玩家** 使用的 Window
 <!-- 截圖 3：profile.png — 個人檔案與競技分析中心畫面（含最近表現曲線、多來源段位對照或 1v1 比較分頁）。建議尺寸：1600×900 或 1920×1080（PNG） -->
 ![個人檔案與表現分析畫面](docs/screenshots/profile.png)
 
+<details>
+<summary><b>展開查看更多畫面（表現紀錄 / 好友中心 / 競技分析中心）</b></summary>
+
+![表現紀錄與趨勢圖表](docs/screenshots/records.png)
+
+![好友管理中心](docs/screenshots/friends.png)
+
+![CS2 個人競技分析中心](docs/screenshots/diagnostic.png)
+
+</details>
+
 ---
 
 ## 核心功能
