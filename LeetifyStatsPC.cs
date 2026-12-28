@@ -102,17 +102,27 @@ namespace LeetifyStatsPC
         private string pendingDownloadUrl = "";
         private bool pendingHasUpdate = false;
 
+        // Single-instance guard so re-opening app wakes existing window instead of spawning duplicate tray icons
+        private static Mutex singleInstanceMutex = null;
+        private static EventWaitHandle wakeUpEvent = null;
+        private volatile bool wakeListenerActive = false;
+
         // System Tray & Notifications (F9)
         private NotifyIcon trayIcon;
         private ContextMenuStrip trayMenu;
         private ToolStripMenuItem trayOpenItem;
         private ToolStripMenuItem traySyncItem;
         private ToolStripMenuItem trayExitItem;
-        private bool minimizeToTray = true;
+        private bool minimizeToTray = false;
         private bool matchNotifyEnabled = true;
         private bool allowRealExit = false;
         private bool trayHintShown = false;
         private string lastNotifiedTopMatchId = "";
+
+        // External Multi-Source Auto-Sync (Self & Saved Friends only, v2 schema)
+        private const int EXT_SCHEMA_VERSION = 2;
+        private bool isAutoSyncingExternal = false;
+        private Dictionary<string, DateTime> extSyncLastAttemptUtc = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
 
         // CS2 Official Game State Integration (F12)
         private const int GSI_PORT = 47321;
@@ -247,10 +257,42 @@ namespace LeetifyStatsPC
             LoadDiskCaches();
             BuildUI();
             SetupTrayIcon();
+            StartWakeUpListener();
 
             this.Load += MainForm_Load;
             this.Resize += MainForm_Resize;
             this.FormClosing += MainForm_FormClosing;
+            Application.ApplicationExit += delegate
+            {
+                try
+                {
+                    wakeListenerActive = false;
+                    if (trayIcon != null) { trayIcon.Visible = false; trayIcon.Dispose(); trayIcon = null; }
+                }
+                catch { }
+            };
+        }
+
+        private void StartWakeUpListener()
+        {
+            if (wakeUpEvent == null) return;
+            wakeListenerActive = true;
+            Thread t = new Thread(delegate()
+            {
+                try
+                {
+                    while (wakeListenerActive && wakeUpEvent != null)
+                    {
+                        if (wakeUpEvent.WaitOne(500))
+                        {
+                            if (wakeListenerActive) RestoreFromTray();
+                        }
+                    }
+                }
+                catch { }
+            });
+            t.IsBackground = true;
+            t.Start();
         }
 
         private void SetupTrayIcon()
@@ -968,6 +1010,7 @@ namespace LeetifyStatsPC
                 if (autoSyncTimer != null) autoSyncTimer.Stop();
                 if (scrapeCts != null) scrapeCts.Cancel();
                 if (matchDomCts != null) matchDomCts.Cancel();
+                wakeListenerActive = false;
                 StopGsiListener();
                 if (trayIcon != null)
                 {
@@ -2182,6 +2225,15 @@ namespace LeetifyStatsPC
             {
                 bool pickFolder = GetBool(msg, "pickFolder", false);
                 InstallCs2GsiConfig(pickFolder);
+            }
+            else if (action == "autoSyncExternalProfile")
+            {
+                string sid = ExtractSteam64FromText(GetStr(msg, "steam64"));
+                bool force = GetBool(msg, "force", false);
+                if (!string.IsNullOrEmpty(sid))
+                {
+                    Task ignoredExtAuto = AutoSyncExternalProfileAsync(sid, force);
+                }
             }
             else if (action == "openGithubRepo")
             {
@@ -5408,7 +5460,11 @@ namespace LeetifyStatsPC
                         foreach (var kv in d)
                         {
                             Dictionary<string, object> val = kv.Value as Dictionary<string, object>;
-                            if (val != null) profileCache[kv.Key] = val;
+                            if (val != null)
+                            {
+                                SanitizeLegacyExternalProfilePollution(val);
+                                profileCache[kv.Key] = val;
+                            }
                         }
                     }
                 }
@@ -5454,6 +5510,395 @@ namespace LeetifyStatsPC
             catch { }
         }
 
+        private static void SanitizeLegacyExternalProfilePollution(Dictionary<string, object> prof)
+        {
+            if (prof == null) return;
+            bool hadLegacyExt = false;
+            if (prof.ContainsKey("extSources") && prof["extSources"] is Dictionary<string, object>)
+            {
+                Dictionary<string, object> extMap = (Dictionary<string, object>)prof["extSources"];
+                List<string> staleKeys = new List<string>();
+                foreach (var kv in extMap)
+                {
+                    Dictionary<string, object> entry = kv.Value as Dictionary<string, object>;
+                    if (entry == null || GetInt(entry, "v", 0) < EXT_SCHEMA_VERSION)
+                    {
+                        staleKeys.Add(kv.Key);
+                        hadLegacyExt = true;
+                    }
+                }
+                foreach (string sk in staleKeys) extMap.Remove(sk);
+                if (extMap.Count == 0) prof.Remove("extSources");
+            }
+
+            // Clean old poisoned FACEIT Lv10 written when faceit_elo was 0 and no recent FACEIT match confirms Lv10
+            if (hadLegacyExt && prof.ContainsKey("ranks") && prof["ranks"] is Dictionary<string, object>)
+            {
+                Dictionary<string, object> ranks = (Dictionary<string, object>)prof["ranks"];
+                double fc = GetDouble(ranks, "faceit", 0);
+                double elo = GetDouble(ranks, "faceit_elo", 0);
+                if (fc == 10 && elo <= 0)
+                {
+                    bool confirmed = false;
+                    object[] rec = prof.ContainsKey("recent_matches") ? prof["recent_matches"] as object[] : null;
+                    if (rec != null)
+                    {
+                        foreach (object rmObj in rec)
+                        {
+                            Dictionary<string, object> rm = rmObj as Dictionary<string, object>;
+                            if (rm == null) continue;
+                            string ds = GetStr(rm, "data_source").ToLowerInvariant();
+                            if (ds.IndexOf("faceit", StringComparison.OrdinalIgnoreCase) >= 0 && GetDouble(rm, "skill_level", 0) == 10)
+                            { confirmed = true; break; }
+                        }
+                    }
+                    if (!confirmed) ranks.Remove("faceit");
+                }
+            }
+        }
+
+        private static string BuildExternalExtractorJs(string sourceKey)
+        {
+            string modeLit = (sourceKey ?? "").Replace("'", "");
+            return @"(function(){
+  try {
+    var mode = '" + modeLit + @"';
+    var title = (document.title || '').toString();
+    if (/Just a moment|Attention Required|Cloudflare|Verify you are human/i.test(title)) return JSON.stringify({_challenge:true});
+    if (document.querySelector('#challenge-running, .cf-turnstile, iframe[src*=""challenges.cloudflare""]')) return JSON.stringify({_challenge:true});
+
+    function cleanNoise(s) {
+      return String(s || '')
+        .replace(/Beats\s+\d+(?:\.\d+)?\s*%/gi, ' ')
+        .replace(/Top\s+\d+(?:\.\d+)?\s*%/gi, ' ')
+        .replace(/Lvl\s*\d+\s*\/\s*40/gi, ' ')
+        .replace(/Level\s*\d+\s*\/\s*40/gi, ' ')
+        .replace(/Last\s+\d+\s+matches/gi, ' ')
+        .replace(/Latest\s+\d+\s+matches/gi, ' ')
+        .replace(/Next\s+sweep[^,.\n]*/gi, ' ')
+        .replace(/\s+/g, ' ').trim();
+    }
+    function eloToFcLv(elo) {
+      var e = Number(elo) || 0;
+      if (e <= 0) return 0;
+      if (e < 501) return 1; if (e < 751) return 2; if (e < 901) return 3; if (e < 1051) return 4;
+      if (e < 1201) return 5; if (e < 1351) return 6; if (e < 1531) return 7; if (e < 1751) return 8;
+      if (e < 2001) return 9; return 10;
+    }
+    function validPrem(v) { return v >= 1000 && v <= 45000 && !(v >= 2020 && v <= 2029); }
+    function readCardMetric(reLabel, reVal, minV, maxV, isInt) {
+      var nodes = document.querySelectorAll('div, section, article, li, tr');
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        var raw = (el.innerText || '').trim();
+        if (!raw || raw.length > 140) continue;
+        if (!reLabel.test(raw)) continue;
+        if (el.children.length > 8) continue;
+        var cl = cleanNoise(raw);
+        var m = cl.match(reVal);
+        if (m) {
+          var v = parseFloat(String(m[1]).replace(/[,\s]/g, ''));
+          if (!isNaN(v) && v >= minV && v <= maxV) return isInt ? Math.round(v) : v;
+        }
+      }
+      return null;
+    }
+
+    var out = {};
+    var h1 = document.querySelector('h1');
+    var name = '';
+    if (h1 && h1.innerText) name = h1.innerText.trim().split('\n')[0].trim();
+    if (!name) {
+      var og = document.querySelector('meta[property=""og:title""]');
+      if (og && og.content) name = og.content.replace(/\s*[-|·•].*(csst\.at|cstracker|scope\.gg|cs2).*$/i, '').trim();
+    }
+    if (name && name.length >= 2 && name.length <= 48) out.name = name;
+    var imgs = document.querySelectorAll('img[src*=""steamstatic""], img[src*=""steamcdn""], img[src*=""avatars""]');
+    for (var i = 0; i < imgs.length; i++) {
+      var src = imgs[i].getAttribute('src') || '';
+      if (src && src.indexOf('http') === 0) { out.avatar = src; break; }
+    }
+
+    var bodyClean = cleanNoise(document.body ? (document.body.innerText || '') : '');
+
+    // Card-scoped extraction (prevents matching XP Lvl 23/40, Beats 16%, or Top 10% as stats!)
+    var hltv = readCardMetric(/^\s*(?:HLTV(?:\s*rating)?|Rating\s*2(?:\.0|\.1)?)\b/i, /(?:HLTV(?:\s*rating)?|Rating\s*2(?:\.0|\.1)?)\s*[:\-]?\s*(\d\.\d{2})/i, 0.30, 2.50, false);
+    if (hltv !== null) out.hltvRating = hltv;
+
+    var kd = readCardMetric(/^\s*K\s*\/\s*D(?:\s*ratio)?\b/i, /K\s*\/\s*D(?:\s*ratio)?\s*[:\-]?\s*(\d\.\d{1,2})/i, 0.15, 4.00, false);
+    if (kd !== null) out.kd = kd;
+
+    var adr = readCardMetric(/^\s*(?:ADR|Damage\s*\/\s*Round|DPR)\b/i, /(?:ADR|Damage\s*\/\s*Round|DPR)\s*[:\-]?\s*(\d{2,3}(?:\.\d)?)/i, 20, 165, true);
+    if (adr !== null) out.adr = adr;
+
+    var hs = readCardMetric(/^\s*(?:HS\s*%?|Headshot\s*(?:%|rate|ratio)?)\b/i, /(?:HS\s*%?|Headshot\s*(?:%|rate|ratio)?)\s*[:\-]?\s*(\d{1,3}(?:\.\d)?)\s*%/i, 1, 100, false);
+    if (hs !== null) out.hsPct = Math.round(hs);
+
+    // Win Rate (CSTracker puts '26.7% Lifetime win rate' before the label)
+    var wrHead = bodyClean.match(/(\d{1,3}(?:\.\d)?)\s*%\s*(?:Lifetime\s*)?win\s*rate/i);
+    if (wrHead) { var wvh = parseFloat(wrHead[1]); if (wvh >= 1 && wvh <= 100) out.winRate = Number(wvh.toFixed(1)); }
+    if (out.winRate === undefined) {
+      var wr = readCardMetric(/\b(?:Win\s*Rate|WR)\b/i, /(?:Win\s*Rate|WR)\s*[:\-]?\s*(\d{1,3}(?:\.\d)?)\s*%/i, 1, 100, false);
+      if (wr !== null) out.winRate = Number(wr.toFixed(1));
+    }
+
+    // Matches count
+    var mHead = bodyClean.match(/(\d{1,2}[,\s]\d{3}|\d{1,5})\s*(?:Total\s*)?Matches\b/i);
+    if (mHead) { var mvh = parseInt(mHead[1].replace(/[,\s]/g, ''), 10); if (mvh >= 1 && mvh <= 25000) out.matches = mvh; }
+    if (out.matches === undefined) {
+      var mm = readCardMetric(/^\s*(?:Total\s*)?(?:Matches|Games)\b/i, /(?:Matches|Games)\s*[:\-]?\s*(\d{1,2}[,\s]\d{3}|\d{1,5})/i, 1, 25000, true);
+      if (mm !== null) out.matches = mm;
+    }
+
+    // Premier (card-scoped only)
+    var prem = readCardMetric(/\b(?:Premier|CS\s*Rating)\b/i, /(?:Premier|CS\s*Rating)[^0-9]{0,18}(\d{1,2}[,\s]\d{3}|\d{4,5})/i, 1000, 45000, true);
+    if (prem !== null && validPrem(prem)) out.premier = prem;
+    var pPrem = readCardMetric(/\b(?:Peak|Highest|Max)\s*(?:Premier|CS\s*Rating)\b/i, /(\d{1,2}[,\s]\d{3}|\d{4,5})/, 1000, 45000, true);
+    if (pPrem !== null && validPrem(pPrem)) out.peakPremier = pPrem;
+
+    // FACEIT ELO & Level (NEVER parse CS2 XP Lvl X/40 or Top 10%!)
+    var fElo = readCardMetric(/\bFACEIT\b/i, /\bELO[^0-9]{0,10}(\d{3,4})\b/i, 300, 5500, true);
+    if (fElo === null) {
+      var feMatch = bodyClean.match(/FACEIT[^0-9]{0,20}(\d{3,4})\s*ELO/i) || bodyClean.match(/FACEIT\s*ELO[^0-9]{0,10}(\d{3,4})\b/i);
+      if (feMatch) { var fev = parseInt(feMatch[1], 10); if (fev >= 300 && fev <= 5500) fElo = fev; }
+    }
+    if (fElo !== null) {
+      out.faceitElo = fElo;
+      out.faceitLevel = eloToFcLv(fElo);
+    } else {
+      var fLv = readCardMetric(/\bFACEIT\b/i, /FACEIT\s*(?:LVL|Level)\s*[:\-]?\s*(10|[1-9])\b/i, 1, 10, true);
+      if (fLv !== null) out.faceitLevel = fLv;
+    }
+
+    // Leetify Rating (only if explicitly labeled)
+    var lr = readCardMetric(/\bLeetify(?:\s*Rating)?\b/i, /Leetify(?:\s*Rating)?[^0-9+\-]{0,12}([+\-]?\d{1,2}(?:\.\d{1,2})?)/i, -15, 15, false);
+    if (lr !== null) out.leetifyRating = lr;
+
+    var hasNoBan = /\b(?:0|no)\s+(?:vac|game|faceit)?\s*bans?\b/i.test(bodyClean);
+    if (!hasNoBan && /\b(?:VAC\s*BANNED|VAC\s*BAN|GAME\s*BAN|FACEIT\s*BAN(?:NED)?)\b/i.test(bodyClean)) out.banned = true;
+
+    // When reading csst.at (aggregator), also parse embedded sub-cards for CSTracker & SCOPE.GG
+    if (mode === 'csstat') {
+      function parseSubSite(labelRe) {
+        var nodes = document.querySelectorAll('section, article, div');
+        for (var i = 0; i < nodes.length; i++) {
+          var el = nodes[i];
+          var raw = (el.innerText || '').trim();
+          if (!raw || raw.length < 18 || raw.length > 520) continue;
+          if (!labelRe.test(raw)) continue;
+          if (el.querySelectorAll('div').length > 18) continue;
+          var cl = cleanNoise(raw);
+          var sub = {};
+          var skd = cl.match(/K\s*\/\s*D(?:\s*ratio)?[^0-9]{0,10}(\d\.\d{1,2})/i);
+          if (skd) { var v1 = parseFloat(skd[1]); if (v1 >= 0.15 && v1 <= 4.0) sub.kd = v1; }
+          var swr = cl.match(/(?:Win\s*Rate|WR)[^0-9]{0,10}(\d{1,3}(?:\.\d)?)\s*%/i);
+          if (swr) { var v2 = parseFloat(swr[1]); if (v2 >= 1 && v2 <= 100) sub.winRate = Number(v2.toFixed(1)); }
+          var shs = cl.match(/(?:HS|Headshot)[^0-9]{0,10}(\d{1,3}(?:\.\d)?)\s*%/i);
+          if (shs) { var v3 = parseFloat(shs[1]); if (v3 >= 1 && v3 <= 100) sub.hsPct = Math.round(v3); }
+          var sadr = cl.match(/(?:\bADR\b|DPR)[^0-9]{0,10}(\d{2,3}(?:\.\d)?)/i);
+          if (sadr) { var v4 = Math.round(parseFloat(sadr[1])); if (v4 >= 20 && v4 <= 165) sub.adr = v4; }
+          var shltv = cl.match(/(?:HLTV(?:\s*rating)?|Rating)[^0-9]{0,10}(\d\.\d{2})/i);
+          if (shltv) { var v5 = parseFloat(shltv[1]); if (v5 >= 0.30 && v5 <= 2.50) sub.hltvRating = v5; }
+          var sp = cl.match(/(?:Premier|CS\s*Rating)[^0-9]{0,14}(\d{1,2}[,\s]\d{3}|\d{4,5})/i);
+          if (sp) { var v6 = parseInt(sp[1].replace(/[,\s]/g, ''), 10); if (validPrem(v6)) sub.premier = v6; }
+          var sfe = cl.match(/\bELO[^0-9]{0,10}(\d{3,4})\b/i);
+          if (sfe) { var v7 = parseInt(sfe[1], 10); if (v7 >= 300 && v7 <= 5500) { sub.faceitElo = v7; sub.faceitLevel = eloToFcLv(v7); } }
+          if (Object.keys(sub).length >= 1) return sub;
+        }
+        return null;
+      }
+      var subCt = parseSubSite(/cstracker/i);
+      if (subCt) out.sub_cstracker = subCt;
+      var subSc = parseSubSite(/scope\.gg|\bscope\b/i);
+      if (subSc) out.sub_scope = subSc;
+    }
+
+    return JSON.stringify(out);
+  } catch (e) { return '{}'; }
+})();";
+        }
+
+        private void MergeExternalProfileData(string sid, string sourceKey, string sourceLabel, string curUrl, Dictionary<string, object> ext)
+        {
+            if (string.IsNullOrEmpty(sid) || ext == null || ext.Count == 0) return;
+
+            Dictionary<string, object> subCt = ext.ContainsKey("sub_cstracker") ? ext["sub_cstracker"] as Dictionary<string, object> : null;
+            Dictionary<string, object> subSc = ext.ContainsKey("sub_scope") ? ext["sub_scope"] as Dictionary<string, object> : null;
+            ext.Remove("sub_cstracker");
+            ext.Remove("sub_scope");
+
+            string nowIso = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ");
+            ext["v"] = EXT_SCHEMA_VERSION;
+            ext["source"] = sourceLabel;
+            ext["url"] = curUrl;
+            ext["fetchedAt"] = nowIso;
+
+            Dictionary<string, object> merged = null;
+            lock (cacheLock)
+            {
+                if (profileCache.ContainsKey(sid) && profileCache[sid] is Dictionary<string, object>)
+                    merged = new Dictionary<string, object>((Dictionary<string, object>)profileCache[sid]);
+                else
+                    merged = new Dictionary<string, object> { { "steam64_id", sid } };
+
+                Dictionary<string, object> extMap = (merged.ContainsKey("extSources") && merged["extSources"] is Dictionary<string, object>)
+                    ? new Dictionary<string, object>((Dictionary<string, object>)merged["extSources"])
+                    : new Dictionary<string, object>();
+
+                extMap[sourceKey] = ext;
+
+                // If csst.at included sub-source summaries, populate them without overwriting direct fresher reads
+                if (subCt != null && subCt.Count > 0)
+                {
+                    Dictionary<string, object> prevCt = extMap.ContainsKey("cstracker") ? extMap["cstracker"] as Dictionary<string, object> : null;
+                    if (prevCt == null || GetInt(prevCt, "v", 0) < EXT_SCHEMA_VERSION || GetStr(prevCt, "via") == "csst.at")
+                    {
+                        subCt["v"] = EXT_SCHEMA_VERSION;
+                        subCt["source"] = "CSTracker";
+                        subCt["via"] = "csst.at";
+                        subCt["fetchedAt"] = nowIso;
+                        extMap["cstracker"] = subCt;
+                    }
+                }
+                if (subSc != null && subSc.Count > 0)
+                {
+                    Dictionary<string, object> prevSc = extMap.ContainsKey("scope") ? extMap["scope"] as Dictionary<string, object> : null;
+                    if (prevSc == null || GetInt(prevSc, "v", 0) < EXT_SCHEMA_VERSION || GetStr(prevSc, "via") == "csst.at")
+                    {
+                        subSc["v"] = EXT_SCHEMA_VERSION;
+                        subSc["source"] = "SCOPE.GG";
+                        subSc["via"] = "csst.at";
+                        subSc["fetchedAt"] = nowIso;
+                        extMap["scope"] = subSc;
+                    }
+                }
+                merged["extSources"] = extMap;
+
+                // Only fill missing display identity & bans; NEVER pollute merged["ranks"] (keeps Leetify row pure!)
+                if (string.IsNullOrEmpty(GetStr(merged, "name")) && ext.ContainsKey("name"))
+                    merged["name"] = ext["name"];
+                if (string.IsNullOrEmpty(GetStr(merged, "avatar")) && ext.ContainsKey("avatar"))
+                    merged["avatar"] = ext["avatar"];
+                if (GetBool(ext, "banned", false))
+                {
+                    List<object> bans = new List<object>();
+                    if (merged.ContainsKey("bans") && merged["bans"] is object[])
+                        bans.AddRange((object[])merged["bans"]);
+                    bool already = false;
+                    foreach (object b in bans)
+                    {
+                        Dictionary<string, object> bd = b as Dictionary<string, object>;
+                        if (bd != null && string.Equals(GetStr(bd, "platform"), sourceLabel, StringComparison.OrdinalIgnoreCase))
+                        { already = true; break; }
+                    }
+                    if (!already)
+                    {
+                        bans.Add(new Dictionary<string, object> { { "platform", sourceLabel }, { "ban_type", "Ban" } });
+                        merged["bans"] = bans.ToArray();
+                    }
+                }
+
+                merged.Remove("_private");
+                profileCache[sid] = merged;
+            }
+
+            SaveDiskCaches();
+            PostToDash(new Dictionary<string, object> { { "type", "profileUpdated" }, { "steam64", sid }, { "profile", merged } });
+            PostToDash(new Dictionary<string, object> { { "type", "overallProfileLoaded" }, { "steam64", sid }, { "profile", merged } });
+            SetStatus("✅ 已從 " + sourceLabel + " 匯入玩家補充資訊");
+        }
+
+        private async Task AutoSyncExternalProfileAsync(string sid, bool force)
+        {
+            if (string.IsNullOrEmpty(sid) || !scraperReady || webScraper == null || webScraper.CoreWebView2 == null) return;
+            if (!force)
+            {
+                DateTime lastTry;
+                if (extSyncLastAttemptUtc.TryGetValue(sid, out lastTry) && (DateTime.UtcNow - lastTry).TotalHours < 6)
+                    return;
+            }
+            if (isAutoSyncingExternal) return;
+            isAutoSyncingExternal = true;
+            extSyncLastAttemptUtc[sid] = DateTime.UtcNow;
+
+            PostToDash(new Dictionary<string, object>
+            {
+                { "type", "externalSyncStatus" },
+                { "steam64", sid },
+                { "status", "syncing" },
+                { "source", "csst.at" }
+            });
+
+            try
+            {
+                // Wait briefly if Leetify match list scraper is currently active
+                int waitLoops = 0;
+                while (isScrapingMatchListAU && waitLoops < 6) { await Task.Delay(500); waitLoops++; }
+                if (isScrapingMatchListAU)
+                {
+                    PostToDash(new Dictionary<string, object> { { "type", "externalSyncStatus" }, { "steam64", sid }, { "status", "busy" }, { "source", "csst.at" } });
+                    return;
+                }
+
+                string targetUrl = "https://csst.at/profile/" + sid;
+                TaskCompletionSource<bool> navTcs = new TaskCompletionSource<bool>();
+                EventHandler<CoreWebView2NavigationCompletedEventArgs> onNav = null;
+                onNav = delegate(object s, CoreWebView2NavigationCompletedEventArgs e)
+                {
+                    navTcs.TrySetResult(e != null && e.IsSuccess);
+                };
+                webScraper.CoreWebView2.NavigationCompleted += onNav;
+                try
+                {
+                    webScraper.CoreWebView2.Navigate(targetUrl);
+                    Task completed = await Task.WhenAny(navTcs.Task, Task.Delay(9000));
+                }
+                finally
+                {
+                    try { webScraper.CoreWebView2.NavigationCompleted -= onNav; } catch { }
+                }
+
+                await Task.Delay(2200);
+                string curUrl = webScraper.CoreWebView2.Source ?? "";
+                if (curUrl.IndexOf("csst.at", StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    PostToDash(new Dictionary<string, object> { { "type", "externalSyncStatus" }, { "steam64", sid }, { "status", "manual_required" }, { "source", "csst.at" } });
+                    return;
+                }
+
+                string js = BuildExternalExtractorJs("csstat");
+                string raw = await webScraper.CoreWebView2.ExecuteScriptAsync(js);
+                string unescaped = UnescapeWebViewString(raw);
+                Dictionary<string, object> ext = string.IsNullOrEmpty(unescaped) ? null : (jss.DeserializeObject(unescaped) as Dictionary<string, object>);
+                if (ext == null || GetBool(ext, "_challenge", false))
+                {
+                    PostToDash(new Dictionary<string, object> { { "type", "externalSyncStatus" }, { "steam64", sid }, { "status", "manual_required" }, { "source", "csst.at" } });
+                    return;
+                }
+
+                bool hasUseful = ext.ContainsKey("premier") || ext.ContainsKey("faceitElo") || ext.ContainsKey("faceitLevel") ||
+                                 ext.ContainsKey("kd") || ext.ContainsKey("winRate") || ext.ContainsKey("hsPct") ||
+                                 ext.ContainsKey("adr") || ext.ContainsKey("hltvRating") || ext.ContainsKey("leetifyRating") ||
+                                 ext.ContainsKey("matches") || ext.ContainsKey("sub_cstracker") || ext.ContainsKey("sub_scope");
+                if (!hasUseful)
+                {
+                    PostToDash(new Dictionary<string, object> { { "type", "externalSyncStatus" }, { "steam64", sid }, { "status", "manual_required" }, { "source", "csst.at" } });
+                    return;
+                }
+
+                MergeExternalProfileData(sid, "csstat", "csst.at", curUrl, ext);
+                PostToDash(new Dictionary<string, object> { { "type", "externalSyncStatus" }, { "steam64", sid }, { "status", "synced" }, { "source", "csst.at" } });
+            }
+            catch
+            {
+                PostToDash(new Dictionary<string, object> { { "type", "externalSyncStatus" }, { "steam64", sid }, { "status", "manual_required" }, { "source", "csst.at" } });
+            }
+            finally
+            {
+                isAutoSyncingExternal = false;
+            }
+        }
+
         private async Task TryIngestVisibleExternalProfileAsync(string url)
         {
             try
@@ -5478,57 +5923,7 @@ namespace LeetifyStatsPC
                 string curUrl = webLeetify.CoreWebView2.Source ?? "";
                 if (curUrl.IndexOf(domain, StringComparison.OrdinalIgnoreCase) < 0) return;
 
-                string js = @"(function(){
-  try {
-    var title = (document.title || '').toString();
-    if (/Just a moment|Attention Required|Cloudflare|Verify you are human/i.test(title)) return JSON.stringify({_challenge:true});
-    if (document.querySelector('#challenge-running, .cf-turnstile, iframe[src*=""challenges.cloudflare""]')) return JSON.stringify({_challenge:true});
-    var out = {};
-    var h1 = document.querySelector('h1');
-    var name = '';
-    if (h1 && h1.innerText) name = h1.innerText.trim().split('\n')[0].trim();
-    if (!name) {
-      var og = document.querySelector('meta[property=""og:title""]');
-      if (og && og.content) name = og.content.replace(/\s*[-|·•].*(csst\.at|cstracker|scope\.gg|cs2).*$/i, '').trim();
-    }
-    if (name && name.length >= 2 && name.length <= 48) out.name = name;
-    var imgs = document.querySelectorAll('img[src*=""steamstatic""], img[src*=""steamcdn""], img[src*=""avatars""]');
-    for (var i = 0; i < imgs.length; i++) {
-      var src = imgs[i].getAttribute('src') || '';
-      if (src && src.indexOf('http') === 0) { out.avatar = src; break; }
-    }
-    var txt = (document.body ? (document.body.innerText || '') : '').replace(/\s+/g, ' ');
-    var pm = txt.match(/(?:Premier|CS\s*Rating)[^0-9]{0,20}(\d{1,2}[,\s]\d{3}|\d{4,5})/i);
-    if (pm) { var pv = parseInt(pm[1].replace(/[,\s]/g, ''), 10); if (pv >= 1000 && pv <= 45000) out.premier = pv; }
-    var ppm = txt.match(/(?:Peak|Highest|Max)[^0-9]{0,18}(?:Premier|CS\s*Rating)?[^0-9]{0,12}(\d{1,2}[,\s]\d{3}|\d{4,5})/i);
-    if (ppm) { var ppv = parseInt(ppm[1].replace(/[,\s]/g, ''), 10); if (ppv >= 1000 && ppv <= 45000) out.peakPremier = ppv; }
-    var fl = txt.match(/(?:FACEIT\s*(?:LVL|Level)?|LVL)[^0-9]{0,10}(10|[1-9])\b/i);
-    if (fl) { var fv = parseInt(fl[1], 10); if (fv >= 1 && fv <= 10) out.faceitLevel = fv; }
-    var pfm = txt.match(/(?:Peak|Highest|Max)[^0-9]{0,16}FACEIT[^0-9]{0,10}(10|[1-9])\b/i);
-    if (pfm) { var pfv = parseInt(pfm[1], 10); if (pfv >= 1 && pfv <= 10) out.peakFaceit = pfv; }
-    var fe = txt.match(/\bELO[^0-9]{0,12}(\d{3,4})\b/i);
-    if (fe) { var ev = parseInt(fe[1], 10); if (ev >= 300 && ev <= 5500) out.faceitElo = ev; }
-    var kd = txt.match(/K\s*\/\s*D[^0-9]{0,12}(\d\.\d{1,2})/i);
-    if (kd) { var kv = parseFloat(kd[1]); if (kv >= 0.2 && kv <= 4.0) out.kd = kv; }
-    var wr = txt.match(/(?:Win\s*Rate|WR)[^0-9]{0,12}(\d{1,3}(?:\.\d)?)\s*%/i);
-    if (wr) { var wv = parseFloat(wr[1]); if (wv >= 1 && wv <= 100) out.winRate = wv; }
-    var hs = txt.match(/(?:HS|Headshot)[^0-9]{0,14}(\d{1,3}(?:\.\d)?)\s*%/i);
-    if (hs) { var hv = parseFloat(hs[1]); if (hv >= 1 && hv <= 100) out.hsPct = hv; }
-    var adr = txt.match(/(?:\bADR\b|Damage\s*\/\s*Round|\bDPR\b)[^0-9]{0,12}(\d{2,3}(?:\.\d)?)/i);
-    if (adr) { var av = parseFloat(adr[1]); if (av >= 30 && av <= 165) out.adr = Math.round(av); }
-    var hr = txt.match(/(?:HLTV(?:\s*Rating)?|Rating\s*2(?:\.0|\.1)?)[^0-9]{0,12}(\d\.\d{2})/i);
-    if (hr) { var hrv = parseFloat(hr[1]); if (hrv >= 0.40 && hrv <= 2.50) out.hltvRating = hrv; }
-    var lr = txt.match(/Leetify(?:\s*Rating)?[^0-9+\-]{0,12}([+\-]?\d{1,2}(?:\.\d{1,2})?)/i);
-    if (lr) { var lrv = parseFloat(lr[1]); if (lrv >= -15 && lrv <= 15) out.leetifyRating = lrv; }
-    var mm = txt.match(/(?:Total\s*)?(?:Matches|Games)[^0-9]{0,12}(\d{1,2}[,\s]\d{3}|\d{1,5})/i);
-    if (mm) { var mv = parseInt(mm[1].replace(/[,\s]/g, ''), 10); if (mv >= 1 && mv <= 25000) out.matches = mv; }
-    var hasNoBan = /\b(?:0|no)\s+(?:vac|game|faceit)?\s*bans?\b/i.test(txt);
-    var hasBan = !hasNoBan && /\b(?:VAC\s*BANNED|VAC\s*BAN|GAME\s*BAN|FACEIT\s*BAN(?:NED)?)\b/i.test(txt);
-    if (hasBan) out.banned = true;
-    return JSON.stringify(out);
-  } catch (e) { return '{}'; }
-})();";
-
+                string js = BuildExternalExtractorJs(sourceKey);
                 string raw = await webLeetify.CoreWebView2.ExecuteScriptAsync(js);
                 string unescaped = UnescapeWebViewString(raw);
                 Dictionary<string, object> ext = string.IsNullOrEmpty(unescaped) ? null : (jss.DeserializeObject(unescaped) as Dictionary<string, object>);
@@ -5541,7 +5936,6 @@ namespace LeetifyStatsPC
                     foreach (string nk in numKeys) if (ext.ContainsKey(nk)) numCnt++;
                 }
 
-                // Single extra passive read if the SPA was still hydrating (only when NOT gated by a challenge)
                 if (numCnt < 2)
                 {
                     await Task.Delay(1800);
@@ -5556,77 +5950,16 @@ namespace LeetifyStatsPC
                 }
 
                 if (ext == null || ext.Count == 0) return;
-
                 bool hasUseful = ext.ContainsKey("name") || ext.ContainsKey("avatar") || ext.ContainsKey("premier") ||
-                                 ext.ContainsKey("peakPremier") || ext.ContainsKey("faceitLevel") || ext.ContainsKey("peakFaceit") ||
-                                 ext.ContainsKey("faceitElo") || ext.ContainsKey("kd") || ext.ContainsKey("winRate") ||
-                                 ext.ContainsKey("hsPct") || ext.ContainsKey("adr") || ext.ContainsKey("hltvRating") ||
-                                 ext.ContainsKey("leetifyRating") || ext.ContainsKey("matches") || ext.ContainsKey("banned");
+                                 ext.ContainsKey("peakPremier") || ext.ContainsKey("faceitLevel") || ext.ContainsKey("faceitElo") ||
+                                 ext.ContainsKey("kd") || ext.ContainsKey("winRate") || ext.ContainsKey("hsPct") ||
+                                 ext.ContainsKey("adr") || ext.ContainsKey("hltvRating") || ext.ContainsKey("leetifyRating") ||
+                                 ext.ContainsKey("matches") || ext.ContainsKey("banned") ||
+                                 ext.ContainsKey("sub_cstracker") || ext.ContainsKey("sub_scope");
                 if (!hasUseful) return;
 
-                ext["source"] = sourceLabel;
-                ext["url"] = curUrl;
-                ext["fetchedAt"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ");
-
-                Dictionary<string, object> merged = null;
-                lock (cacheLock)
-                {
-                    if (profileCache.ContainsKey(sid) && profileCache[sid] is Dictionary<string, object>)
-                        merged = new Dictionary<string, object>((Dictionary<string, object>)profileCache[sid]);
-                    else
-                        merged = new Dictionary<string, object> { { "steam64_id", sid } };
-
-                    Dictionary<string, object> extMap = null;
-                    if (merged.ContainsKey("extSources") && merged["extSources"] is Dictionary<string, object>)
-                        extMap = new Dictionary<string, object>((Dictionary<string, object>)merged["extSources"]);
-                    else
-                        extMap = new Dictionary<string, object>();
-                    extMap[sourceKey] = ext;
-                    merged["extSources"] = extMap;
-
-                    if (string.IsNullOrEmpty(GetStr(merged, "name")) && ext.ContainsKey("name"))
-                        merged["name"] = ext["name"];
-                    if (string.IsNullOrEmpty(GetStr(merged, "avatar")) && ext.ContainsKey("avatar"))
-                        merged["avatar"] = ext["avatar"];
-
-                    Dictionary<string, object> ranks = (merged.ContainsKey("ranks") && merged["ranks"] is Dictionary<string, object>)
-                        ? new Dictionary<string, object>((Dictionary<string, object>)merged["ranks"])
-                        : new Dictionary<string, object>();
-                    if (GetDouble(ranks, "premier", 0) <= 0 && ext.ContainsKey("premier"))
-                        ranks["premier"] = ext["premier"];
-                    if (GetDouble(ranks, "faceit", 0) <= 0 && ext.ContainsKey("faceitLevel"))
-                        ranks["faceit"] = ext["faceitLevel"];
-                    if (GetDouble(ranks, "faceit_elo", 0) <= 0 && ext.ContainsKey("faceitElo"))
-                        ranks["faceit_elo"] = ext["faceitElo"];
-                    if (ranks.Count > 0) merged["ranks"] = ranks;
-
-                    if (GetBool(ext, "banned", false))
-                    {
-                        List<object> bans = new List<object>();
-                        if (merged.ContainsKey("bans") && merged["bans"] is object[])
-                            bans.AddRange((object[])merged["bans"]);
-                        bool already = false;
-                        foreach (object b in bans)
-                        {
-                            Dictionary<string, object> bd = b as Dictionary<string, object>;
-                            if (bd != null && string.Equals(GetStr(bd, "platform"), sourceLabel, StringComparison.OrdinalIgnoreCase))
-                            { already = true; break; }
-                        }
-                        if (!already)
-                        {
-                            bans.Add(new Dictionary<string, object> { { "platform", sourceLabel }, { "ban_type", "Ban" } });
-                            merged["bans"] = bans.ToArray();
-                        }
-                    }
-
-                    merged.Remove("_private");
-                    profileCache[sid] = merged;
-                }
-
-                SaveDiskCaches();
-                PostToDash(new Dictionary<string, object> { { "type", "profileUpdated" }, { "steam64", sid }, { "profile", merged } });
-                PostToDash(new Dictionary<string, object> { { "type", "overallProfileLoaded" }, { "steam64", sid }, { "profile", merged } });
-                SetStatus("✅ 已從 " + sourceLabel + " 匯入玩家補充資訊");
+                MergeExternalProfileData(sid, sourceKey, sourceLabel, curUrl, ext);
+                PostToDash(new Dictionary<string, object> { { "type", "externalSyncStatus" }, { "steam64", sid }, { "status", "synced" }, { "source", sourceLabel } });
             }
             catch { }
         }
@@ -5700,9 +6033,32 @@ namespace LeetifyStatsPC
         [STAThread]
         public static void Main()
         {
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainForm());
+            bool createdNew = false;
+            singleInstanceMutex = new Mutex(true, "Local\\LeetifyStatsPC_SingleInstance_v3", out createdNew);
+            if (!createdNew)
+            {
+                try
+                {
+                    using (EventWaitHandle ev = EventWaitHandle.OpenExisting("Local\\LeetifyStatsPC_WakeUpEvent_v3"))
+                    {
+                        ev.Set();
+                    }
+                }
+                catch { }
+                return;
+            }
+            try
+            {
+                wakeUpEvent = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\LeetifyStatsPC_WakeUpEvent_v3");
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                Application.Run(new MainForm());
+            }
+            finally
+            {
+                try { if (wakeUpEvent != null) { wakeUpEvent.Dispose(); wakeUpEvent = null; } } catch { }
+                try { if (singleInstanceMutex != null) { singleInstanceMutex.ReleaseMutex(); singleInstanceMutex.Dispose(); singleInstanceMutex = null; } } catch { }
+            }
         }
     }
 }
