@@ -1,0 +1,38 @@
+{
+    "themeMode":  "dark",
+    "accent1":  "#2962ff",
+    "accent2":  "#089981",
+    "glassBg":  "#0b1120",
+    "lang":  "zh",
+    "autoSync":  false,
+    "splash":  {
+                   "duration":  2000,
+                   "url":  "",
+                   "fileName":  "",
+                   "mode":  "off"
+               },
+    "savedFriends":  [
+                         {
+                             "name":  "NovaAimer",
+                             "steam64":  "76561198000000002"
+                         },
+                         {
+                             "name":  "SmokeSupport",
+                             "steam64":  "76561198000000003"
+                         }
+                     ],
+    "playerNotes":  {
+                        "76561198000000003":  {
+                                                  "tag":  "道具指揮",
+                                                  "note":  "煙閃準確、常補槍"
+                                              },
+                        "76561198000000007":  {
+                                                  "tag":  "注意",
+                                                  "note":  "前一場對手，CT 防守很強"
+                                              },
+                        "76561198000000002":  {
+                                                  "tag":  "雙排大腿",
+                                                  "note":  "擅長 Mirage A 點突破"
+                                              }
+                    }
+}
