@@ -4155,6 +4155,14 @@ namespace LeetifyStatsPC
 (function(){
   try {
     var out = {};
+    var uuids = [];
+    var seenU = {};
+    function addUuid(u) { if (u && !seenU[u]) { seenU[u] = 1; uuids.push(u); } }
+    var allLinks = document.querySelectorAll('a[href*=""/match-details/""]');
+    for (var li = 0; li < allLinks.length; li++) {
+      var hm = (allLinks[li].href || '').match(/match-details\/([0-9a-f\-]{30,})/i);
+      if (hm) addUuid(hm[1]);
+    }
     function hTxt(el) { return (el ? (el.innerText || el.textContent || '') : '').trim().toLowerCase(); }
     function pNum(el) { if (!el) return null; var m = (el.innerText || el.textContent || '').trim().match(/\d+(?:\.\d+)?/); return m ? parseFloat(m[0]) : null; }
     var tables = document.querySelectorAll('table');
@@ -4187,7 +4195,7 @@ namespace LeetifyStatsPC
         var a = row.querySelector('a[href*=""/match-details/""]') || (row.closest ? row.closest('a[href*=""/match-details/""]') : null);
         if (a && a.href) {
           var mm = a.href.match(/match-details\/([0-9a-f\-]{30,})/i);
-          if (mm) out[mm[1]] = rec;
+          if (mm) { out[mm[1]] = rec; addUuid(mm[1]); }
         }
         var mapStr = (iMap >= 0 && tds.length > iMap ? (tds[iMap].innerText || '') : '').replace(/^de_/i,'').replace(/\s+/g,'').toUpperCase();
         var kV = iK >= 0 && tds.length > iK ? pNum(tds[iK]) : null;
@@ -4209,6 +4217,7 @@ namespace LeetifyStatsPC
         }
       }
     }
+    if (uuids.length) out['__uuids'] = uuids;
     return JSON.stringify(out);
   } catch(e) { return '{}'; }
 })();";
@@ -4222,28 +4231,107 @@ namespace LeetifyStatsPC
                     Dictionary<string, object> parsed = jss.DeserializeObject(unescaped) as Dictionary<string, object>;
                     if (parsed != null && parsed.Count > 0)
                     {
+                        List<string> discoveredUuids = new List<string>();
+                        if (parsed.ContainsKey("__uuids"))
+                        {
+                            object[] uArr = parsed["__uuids"] as object[];
+                            if (uArr != null)
+                            {
+                                foreach (object uo in uArr)
+                                {
+                                    string us = uo != null ? uo.ToString().Trim() : "";
+                                    if (IsValidUuid(us) && !discoveredUuids.Contains(us))
+                                        discoveredUuids.Add(us);
+                                }
+                            }
+                            parsed.Remove("__uuids");
+                        }
+
                         Dictionary<string, object> copy = new Dictionary<string, object>();
                         lock (cacheLock)
                         {
                             foreach (var kv in parsed)
                             {
+                                if (IsValidUuid(kv.Key) && !discoveredUuids.Contains(kv.Key))
+                                    discoveredUuids.Add(kv.Key);
                                 Dictionary<string, object> rec = kv.Value as Dictionary<string, object>;
                                 if (rec != null) matchHistoryAU[kv.Key] = rec;
                             }
                             foreach (var kv in matchHistoryAU) copy[kv.Key] = kv.Value;
                         }
                         SaveDiskCaches();
-                        PostToDash(new Dictionary<string, object>
+                        if (parsed.Count > 0)
                         {
-                            { "type", "matchHistoryAUUpdated" },
-                            { "matchHistoryAU", copy }
-                        });
+                            PostToDash(new Dictionary<string, object>
+                            {
+                                { "type", "matchHistoryAUUpdated" },
+                                { "matchHistoryAU", copy }
+                            });
+                        }
+
+                        // Expand zero-key match history from /app/matches/list UUIDs (up to 25 total matches)
+                        if (string.IsNullOrEmpty(viewingFriendSid) && !string.IsNullOrEmpty(currentSteam64) && discoveredUuids.Count > 0)
+                        {
+                            HashSet<string> existingIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                            foreach (object em in currentMatches)
+                            {
+                                string eid = GetMatchId(em as Dictionary<string, object>);
+                                if (!string.IsNullOrEmpty(eid)) existingIds.Add(eid);
+                            }
+                            List<string> toHydrate = new List<string>();
+                            foreach (string uid in discoveredUuids)
+                            {
+                                if (existingIds.Count + toHydrate.Count >= 25) break;
+                                if (!existingIds.Contains(uid)) toHydrate.Add(uid);
+                            }
+                            if (toHydrate.Count > 0)
+                            {
+                                var _bgHydrate = Task.Run(async delegate
+                                {
+                                    bool addedAny = false;
+                                    foreach (string uid in toHydrate)
+                                    {
+                                        int hRem;
+                                        if (IsRateLimited(out hRem)) break;
+                                        Dictionary<string, object> details = await FetchMatchDetailsAsync(uid, false);
+                                        if (details != null)
+                                        {
+                                            if (!string.IsNullOrEmpty(viewingFriendSid)) break;
+                                            if (currentMatches.All(x => !string.Equals(GetMatchId(x as Dictionary<string, object>), uid, StringComparison.OrdinalIgnoreCase)))
+                                            {
+                                                currentMatches.Add(details);
+                                                addedAny = true;
+                                            }
+                                        }
+                                    }
+                                    if (addedAny && string.IsNullOrEmpty(viewingFriendSid))
+                                    {
+                                        currentMatches = currentMatches
+                                            .OrderByDescending(x => ParseMatchSortTime(x as Dictionary<string, object>))
+                                            .ToList();
+                                        SaveDiskCaches();
+                                        PushDataToDash();
+                                    }
+                                });
+                            }
+                        }
                         break;
                     }
                 }
             }
-            catch { }
+            catch (Exception ex) { LogError("ScrapeMatchListAUAsync", ex); }
             finally { isScrapingMatchListAU = false; }
+        }
+
+        private static DateTime ParseMatchSortTime(Dictionary<string, object> m)
+        {
+            if (m == null) return DateTime.MinValue;
+            string s = GetStr(m, "finished_at");
+            if (string.IsNullOrEmpty(s)) s = GetStr(m, "finishedAt");
+            if (string.IsNullOrEmpty(s)) s = GetStr(m, "created_at");
+            DateTime dt;
+            if (!string.IsNullOrEmpty(s) && DateTime.TryParse(s, out dt)) return dt.ToUniversalTime();
+            return DateTime.MinValue;
         }
 
         private void RebuildNameToSidMap(Dictionary<string, object> m)
@@ -4947,11 +5035,42 @@ namespace LeetifyStatsPC
                                 if (IsValidUuid(rMid) && !matchUuids.Contains(rMid))
                                     matchUuids.Add(rMid);
                             }
+                            if (string.Equals(sid, currentSteam64, StringComparison.OrdinalIgnoreCase))
+                            {
+                                lock (cacheLock)
+                                {
+                                    foreach (string k in matchHistoryAU.Keys)
+                                    {
+                                        if (matchUuids.Count >= 25) break;
+                                        if (IsValidUuid(k) && !matchUuids.Contains(k))
+                                            matchUuids.Add(k);
+                                    }
+                                }
+                            }
                             if (matchUuids.Count > 0)
                             {
-                                List<object> resolvedMini = await ResolveMatchIdsAsync(matchUuids.ToArray(), 8);
+                                List<object> resolvedMini = await ResolveMatchIdsAsync(matchUuids.ToArray(), 25);
+                                if (allowLocalSharedFallback)
+                                {
+                                    List<object> cachedExtras = FindLocalSharedMatchesForPlayer(sid);
+                                    HashSet<string> seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                                    foreach (object em in resolvedMini)
+                                    {
+                                        string eid = GetMatchId(em as Dictionary<string, object>);
+                                        if (!string.IsNullOrEmpty(eid)) seenIds.Add(eid);
+                                    }
+                                    foreach (object cm in cachedExtras)
+                                    {
+                                        string cid = GetMatchId(cm as Dictionary<string, object>);
+                                        if (!string.IsNullOrEmpty(cid) && seenIds.Add(cid))
+                                            resolvedMini.Add(cm);
+                                    }
+                                }
                                 if (resolvedMini.Count > 0)
                                 {
+                                    resolvedMini = resolvedMini
+                                        .OrderByDescending(x => ParseMatchSortTime(x as Dictionary<string, object>))
+                                        .ToList();
                                     lastPublicApiUnauthorized = false;
                                     result.Matches = resolvedMini;
                                     result.SharedLocalOnly = false;
