@@ -27,7 +27,7 @@ namespace LeetifyStatsPC
         private const int DWMWA_CAPTION_COLOR = 35;
         private const int DWMWA_TEXT_COLOR = 36;
 
-        private const string APP_VERSION = "V1";
+        private const string APP_VERSION = "V3";
         private const string GITHUB_REPO_URL = "https://github.com/KaiKai8712/LeetifyStatsPC";
         private const string PUBLIC_API = "https://api-public.cs-prod.leetify.com";
         private const string DEFAULT_API_KEY = "";
@@ -44,6 +44,7 @@ namespace LeetifyStatsPC
 
         private readonly string appDir;
         private readonly string sessionPath;
+        private readonly string prefsPath;
         private readonly string profileCachePath;
         private readonly string matchCachePath;
         private readonly string matchHistoryAUCachePath;
@@ -93,6 +94,7 @@ namespace LeetifyStatsPC
         private bool isCheckingUpdate = false;
         private bool isApplyingUpdate = false;
         private string pendingRemoteSha = "";
+        private string pendingDownloadUrl = "";
         private bool pendingHasUpdate = false;
         private int currentSplitMode = 1;
         private bool splashFinished = false;
@@ -137,11 +139,14 @@ namespace LeetifyStatsPC
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)3072;
             appDir = AppDomain.CurrentDomain.BaseDirectory;
             sessionPath = Path.Combine(appDir, "session.json");
+            prefsPath = Path.Combine(appDir, "prefs.json");
             profileCachePath = Path.Combine(appDir, "cache_profiles_v2.json");
             matchCachePath = Path.Combine(appDir, "cache_matches_v2.json");
             matchHistoryAUCachePath = Path.Combine(appDir, "cache_match_au_v1.json");
             webDataDir = Path.Combine(appDir, "WebView2Data");
             mediaDir = Path.Combine(appDir, "media");
+
+            EnsureDefaultPrefsFile();
 
             http = new HttpClient();
             http.Timeout = TimeSpan.FromSeconds(18);
@@ -1748,12 +1753,37 @@ namespace LeetifyStatsPC
                 string q = GetStr(msg, "query");
                 await SearchTenorGifsAsync(q);
             }
+            else if (action == "savePrefs")
+            {
+                try
+                {
+                    string json = GetStr(msg, "json");
+                    if (!string.IsNullOrWhiteSpace(json))
+                    {
+                        File.WriteAllText(prefsPath, json, new UTF8Encoding(false));
+                    }
+                }
+                catch { }
+            }
+            else if (action == "loadPrefs")
+            {
+                try
+                {
+                    string json = File.Exists(prefsPath) ? File.ReadAllText(prefsPath, Encoding.UTF8) : "";
+                    PostToDash(new Dictionary<string, object>
+                    {
+                        { "type", "prefsLoaded" },
+                        { "json", json ?? "" }
+                    });
+                }
+                catch { }
+            }
             else if (action == "setAutoUpdate")
             {
                 autoUpdateEnabled = GetBool(msg, "enabled", false);
                 SaveSession();
-                PushUpdateStateToDash(autoUpdateEnabled ? "已開啟啟動時 Git 自動更新" : "已切換為僅手動更新模式");
-                SetStatus(autoUpdateEnabled ? "已開啟 Git 自動更新" : "已關閉 Git 自動更新（可隨時手動更新）");
+                PushUpdateStateToDash(autoUpdateEnabled ? "已開啟啟動時自動更新" : "已切換為僅手動更新模式");
+                SetStatus(autoUpdateEnabled ? "已開啟啟動時自動更新" : "已關閉自動更新（可隨時手動更新）");
             }
             else if (action == "getUpdateState")
             {
@@ -1790,16 +1820,28 @@ namespace LeetifyStatsPC
             }
         }
 
+        private void EnsureDefaultPrefsFile()
+        {
+            try
+            {
+                if (!File.Exists(prefsPath))
+                {
+                    string defJson = "{\"themeMode\":\"dark\",\"accent1\":\"#2962ff\",\"glassBg\":\"#0b1120\",\"lang\":\"zh\",\"autoSync\":true,\"syncIntervalMin\":3,\"autoUpdate\":false,\"splash\":{\"mode\":\"bw\",\"duration\":3000,\"url\":\"\",\"fileName\":\"\"}}";
+                    File.WriteAllText(prefsPath, defJson, new UTF8Encoding(false));
+                }
+            }
+            catch { }
+        }
+
         private void PushUpdateStateToDash(string statusText)
         {
-            string shortSha = pendingRemoteSha.Length > 7 ? pendingRemoteSha.Substring(0, 7) : pendingRemoteSha;
             PostToDash(new Dictionary<string, object>
             {
                 { "type", "updateStatus" },
                 { "currentVersion", APP_VERSION },
                 { "autoUpdateEnabled", autoUpdateEnabled },
                 { "hasUpdate", pendingHasUpdate },
-                { "latestTag", string.IsNullOrEmpty(shortSha) ? "" : ("main@" + shortSha) },
+                { "latestTag", pendingRemoteSha ?? "" },
                 { "checking", isCheckingUpdate },
                 { "applying", isApplyingUpdate },
                 { "statusText", statusText ?? "" },
@@ -1807,79 +1849,77 @@ namespace LeetifyStatsPC
             });
         }
 
-        private static string RunGitCapture(string args, out int exitCode)
+        private static string GetLatestReleaseApiUrl()
         {
-            exitCode = -1;
-            try
-            {
-                ProcessStartInfo psi = new ProcessStartInfo();
-                psi.FileName = "git";
-                psi.Arguments = args;
-                psi.UseShellExecute = false;
-                psi.RedirectStandardOutput = true;
-                psi.RedirectStandardError = true;
-                psi.CreateNoWindow = true;
-                using (Process p = Process.Start(psi))
-                {
-                    string stdout = p.StandardOutput.ReadToEnd();
-                    string stderr = p.StandardError.ReadToEnd();
-                    p.WaitForExit(15000);
-                    exitCode = p.ExitCode;
-                    return string.IsNullOrWhiteSpace(stdout) ? stderr : stdout;
-                }
-            }
-            catch (Exception ex)
-            {
-                return ex.Message;
-            }
+            return GITHUB_REPO_URL.Replace("github.com/", "api.github.com/repos/") + "/releases/latest";
+        }
+
+        private static string GetLatestReleaseZipFallbackUrl()
+        {
+            return GITHUB_REPO_URL + "/releases/latest/download/aa_Download_This_LeetifyStatsPC.zip";
         }
 
         private async Task CheckForUpdatesAsync(bool isAuto)
         {
             if (isCheckingUpdate || isApplyingUpdate) return;
             isCheckingUpdate = true;
-            PushUpdateStateToDash("正在透過 Git 檢查遠端最新版本...");
-            if (!isAuto) SetStatus("正在透過 Git 檢查更新...");
+            PushUpdateStateToDash("正在檢查 GitHub 最新 Release...");
+            if (!isAuto) SetStatus("正在檢查 GitHub 更新...");
 
             try
             {
-                int code = -1;
-                string output = await Task.Run(delegate { return RunGitCapture("ls-remote " + GITHUB_REPO_URL + " HEAD", out code); });
-                string remoteSha = "";
-                if (code == 0 && !string.IsNullOrWhiteSpace(output))
+                string remoteTag = "";
+                string zipUrl = GetLatestReleaseZipFallbackUrl();
+                using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Get, GetLatestReleaseApiUrl()))
                 {
-                    string firstLine = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)[0];
-                    string[] parts = firstLine.Split(new[] { '\t', ' ' }, StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length > 0) remoteSha = parts[0].Trim();
+                    req.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json");
+                    using (HttpResponseMessage resp = await http.SendAsync(req))
+                    {
+                        if (resp.IsSuccessStatusCode)
+                        {
+                            string body = await resp.Content.ReadAsStringAsync();
+                            Dictionary<string, object> obj = jss.DeserializeObject(body) as Dictionary<string, object>;
+                            if (obj != null)
+                            {
+                                remoteTag = GetStr(obj, "tag_name").Trim();
+                                object assetsObj;
+                                if (obj.TryGetValue("assets", out assetsObj) && assetsObj is object[])
+                                {
+                                    foreach (object a in (object[])assetsObj)
+                                    {
+                                        Dictionary<string, object> am = a as Dictionary<string, object>;
+                                        if (am == null) continue;
+                                        string aname = GetStr(am, "name");
+                                        string aurl = GetStr(am, "browser_download_url");
+                                        if (!string.IsNullOrEmpty(aurl) && aname.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            zipUrl = aurl;
+                                            if (aname.IndexOf("Download_This", StringComparison.OrdinalIgnoreCase) >= 0) break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 isCheckingUpdate = false;
-                if (string.IsNullOrEmpty(remoteSha))
+                if (string.IsNullOrEmpty(remoteTag))
                 {
-                    PushUpdateStateToDash("無法透過 Git 檢查更新（請確認已安裝 Git 並連接網路）");
-                    if (!isAuto) SetStatus("Git 檢查更新失敗");
+                    PushUpdateStateToDash("無法連線至 GitHub 檢查更新（請確認網路狀態）");
+                    if (!isAuto) SetStatus("檢查更新失敗");
                     return;
                 }
 
-                pendingRemoteSha = remoteSha;
-                string shortSha = remoteSha.Length > 7 ? remoteSha.Substring(0, 7) : remoteSha;
-                bool foundNew = false;
-                if (string.IsNullOrEmpty(lastUpdateSha))
-                {
-                    lastUpdateSha = remoteSha;
-                    SaveSession();
-                    foundNew = false;
-                }
-                else
-                {
-                    foundNew = !string.Equals(remoteSha, lastUpdateSha, StringComparison.OrdinalIgnoreCase);
-                }
+                pendingRemoteSha = remoteTag;
+                pendingDownloadUrl = zipUrl;
+                bool foundNew = !string.Equals(remoteTag, APP_VERSION, StringComparison.OrdinalIgnoreCase);
                 pendingHasUpdate = foundNew;
 
                 if (foundNew)
                 {
-                    PushUpdateStateToDash("發現 GitHub 新版本（main@" + shortSha + "），可立即更新");
-                    SetStatus("發現 GitHub 新版本 main@" + shortSha);
+                    PushUpdateStateToDash("發現 GitHub 新版本（" + remoteTag + "），點擊即可保留本機資料一鍵升級");
+                    SetStatus("發現 GitHub 新版本 " + remoteTag);
                     if (isAuto && autoUpdateEnabled)
                     {
                         await ApplyGitUpdateAsync();
@@ -1887,8 +1927,8 @@ namespace LeetifyStatsPC
                 }
                 else
                 {
-                    PushUpdateStateToDash("目前已是最新狀態（main@" + shortSha + "），仍可手動強制同步");
-                    if (!isAuto) SetStatus("檢查完成：目前已是最新（main@" + shortSha + "）");
+                    PushUpdateStateToDash("目前已是最新版本（" + remoteTag + "），仍可手動重新同步程式檔");
+                    if (!isAuto) SetStatus("檢查完成：目前已是最新版本（" + remoteTag + "）");
                 }
             }
             catch (Exception ex)
@@ -1903,43 +1943,34 @@ namespace LeetifyStatsPC
         {
             if (isApplyingUpdate) return;
             isApplyingUpdate = true;
-            PushUpdateStateToDash("正在透過 Git 從 GitHub 下載最新版本...");
-            SetStatus("正在從 GitHub 同步更新...");
+            PushUpdateStateToDash("正在從 GitHub Release 下載最新套件（無需安裝 Git）...");
+            SetStatus("正在從 GitHub 下載更新套件...");
 
             try
             {
-                string stageDir = Path.Combine(Path.GetTempPath(), "LeetifyStatsPC_GitStage_" + DateTime.UtcNow.Ticks.ToString());
-                int code = -1;
-                string output = await Task.Run(delegate
-                {
-                    return RunGitCapture("clone --depth 1 " + GITHUB_REPO_URL + " \"" + stageDir + "\"", out code);
-                });
+                string dlUrl = string.IsNullOrEmpty(pendingDownloadUrl) ? GetLatestReleaseZipFallbackUrl() : pendingDownloadUrl;
+                string zipPath = Path.Combine(Path.GetTempPath(), "LeetifyStatsPC_Update_" + DateTime.UtcNow.Ticks.ToString() + ".zip");
+                string stageDir = Path.Combine(Path.GetTempPath(), "LeetifyStatsPC_Stage_" + DateTime.UtcNow.Ticks.ToString());
 
-                if (code != 0 || !Directory.Exists(stageDir))
+                using (HttpResponseMessage resp = await http.GetAsync(dlUrl))
                 {
-                    isApplyingUpdate = false;
-                    PushUpdateStateToDash("Git 下載失敗（請確認已安裝 Git）：" + output.Trim());
-                    SetStatus("Git 更新失敗");
-                    return;
+                    resp.EnsureSuccessStatusCode();
+                    byte[] bytes = await resp.Content.ReadAsByteArrayAsync();
+                    if (bytes == null || bytes.Length < 10000)
+                    {
+                        throw new Exception("下載的更新檔大小異常");
+                    }
+                    File.WriteAllBytes(zipPath, bytes);
                 }
 
-                int shaCode = -1;
-                string shaOut = await Task.Run(delegate { return RunGitCapture("-C \"" + stageDir + "\" rev-parse HEAD", out shaCode); });
-                if (shaCode == 0 && !string.IsNullOrWhiteSpace(shaOut))
-                {
-                    lastUpdateSha = shaOut.Trim();
-                    pendingRemoteSha = lastUpdateSha;
-                }
-                else if (!string.IsNullOrEmpty(pendingRemoteSha))
-                {
-                    lastUpdateSha = pendingRemoteSha;
-                }
+                if (!string.IsNullOrEmpty(pendingRemoteSha)) lastUpdateSha = pendingRemoteSha;
                 SaveSession();
                 SaveDiskCaches();
 
                 string psPath = Path.Combine(Path.GetTempPath(), "LeetifyStatsPC_ApplyUpdate_" + DateTime.UtcNow.Ticks.ToString() + ".ps1");
                 int myPid = Process.GetCurrentProcess().Id;
                 string safeAppDir = appDir.TrimEnd('\\').Replace("'", "''");
+                string safeZip = zipPath.Replace("'", "''");
                 string safeStage = stageDir.Replace("'", "''");
                 string exePath = Path.Combine(appDir, "LeetifyStatsPC.exe").Replace("'", "''");
 
@@ -1947,39 +1978,29 @@ namespace LeetifyStatsPC
                 sb.AppendLine("$ErrorActionPreference = 'SilentlyContinue'");
                 sb.AppendLine("$pidToWait = " + myPid.ToString());
                 sb.AppendLine("$appDir = '" + safeAppDir + "'");
+                sb.AppendLine("$zipPath = '" + safeZip + "'");
                 sb.AppendLine("$stage = '" + safeStage + "'");
                 sb.AppendLine("Wait-Process -Id $pidToWait -Timeout 15 -ErrorAction SilentlyContinue");
                 sb.AppendLine("Start-Sleep -Milliseconds 700");
-                sb.AppendLine("$allowed = @('LeetifyStatsPC.exe','LeetifyStatsPC.cs','dashboard.html','app.ico','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','README.md')");
-                sb.AppendLine("$hasExe = $false");
-                sb.AppendLine("$hasCs = $false");
+                sb.AppendLine("Expand-Archive -LiteralPath $zipPath -DestinationPath $stage -Force");
+                sb.AppendLine("$allowed = @('LeetifyStatsPC.exe','dashboard.html','app.ico','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll')");
                 sb.AppendLine("foreach ($f in $allowed) {");
-                sb.AppendLine("  $fp = Join-Path $stage $f");
-                sb.AppendLine("  if (Test-Path -LiteralPath $fp) {");
-                sb.AppendLine("    Copy-Item -LiteralPath $fp -Destination (Join-Path $appDir $f) -Force");
-                sb.AppendLine("    if ($f -eq 'LeetifyStatsPC.exe') { $hasExe = $true }");
-                sb.AppendLine("    if ($f -eq 'LeetifyStatsPC.cs') { $hasCs = $true }");
-                sb.AppendLine("  }");
+                sb.AppendLine("  $found = Get-ChildItem -LiteralPath $stage -Filter $f -Recurse -File | Select-Object -First 1");
+                sb.AppendLine("  if ($found) { Copy-Item -LiteralPath $found.FullName -Destination (Join-Path $appDir $f) -Force }");
                 sb.AppendLine("}");
-                sb.AppendLine("Get-ChildItem -LiteralPath $stage -Filter '*.bat' | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $appDir $_.Name) -Force }");
-                sb.AppendLine("if ((-not $hasExe) -and $hasCs) {");
-                sb.AppendLine("  $csc = 'C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe'");
-                sb.AppendLine("  if (Test-Path -LiteralPath $csc) {");
-                sb.AppendLine("    Push-Location $appDir");
-                sb.AppendLine("    $iconArg = if (Test-Path 'app.ico') { '/win32icon:app.ico' } else { '' }");
-                sb.AppendLine("    $args = @('/nologo','/target:winexe','/platform:x64','/optimize+')");
-                sb.AppendLine("    if ($iconArg) { $args += $iconArg }");
-                sb.AppendLine("    $args += @('/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Net.Http.dll','/r:System.Web.Extensions.dll','/r:Microsoft.Web.WebView2.Core.dll','/r:Microsoft.Web.WebView2.WinForms.dll','/out:LeetifyStatsPC.exe','LeetifyStatsPC.cs')");
-                sb.AppendLine("    & $csc @args | Out-Null");
-                sb.AppendLine("    Pop-Location");
-                sb.AppendLine("  }");
+                sb.AppendLine("$srcStage = Join-Path $stage 'src'");
+                sb.AppendLine("if (Test-Path -LiteralPath $srcStage) {");
+                sb.AppendLine("  $srcDst = Join-Path $appDir 'src'");
+                sb.AppendLine("  New-Item -ItemType Directory -Force -Path $srcDst | Out-Null");
+                sb.AppendLine("  Copy-Item -Path (Join-Path $srcStage '*') -Destination $srcDst -Recurse -Force");
                 sb.AppendLine("}");
                 sb.AppendLine("Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue");
+                sb.AppendLine("Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue");
                 sb.AppendLine("Start-Process -FilePath '" + exePath + "' -WorkingDirectory $appDir");
                 sb.AppendLine("Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue");
-                File.WriteAllText(psPath, sb.ToString(), new UTF8Encoding(true));
+                File.WriteAllText(psPath, sb.ToString(), new UTF8Encoding(false));
 
-                PushUpdateStateToDash("更新下載完成，正在套用並重新啟動...");
+                PushUpdateStateToDash("更新套件下載完成，正在保留本機資料並重新啟動...");
                 SetStatus("正在套用更新並重新啟動...");
 
                 ProcessStartInfo psi = new ProcessStartInfo();
