@@ -138,6 +138,12 @@ namespace LeetifyStatsPC
         {
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)3072;
             appDir = AppDomain.CurrentDomain.BaseDirectory;
+            try
+            {
+                string oldExe = Path.Combine(appDir, "LeetifyStatsPC.exe.old");
+                if (File.Exists(oldExe)) File.Delete(oldExe);
+            }
+            catch { }
             sessionPath = Path.Combine(appDir, "session.json");
             prefsPath = Path.Combine(appDir, "prefs.json");
             profileCachePath = Path.Combine(appDir, "cache_profiles_v2.json");
@@ -573,14 +579,11 @@ namespace LeetifyStatsPC
                 webLeetify.CoreWebView2.Navigate(LEETIFY_APP_URL);
                 loginPollTimer.Start();
 
-                if (autoUpdateEnabled)
+                var _ = Task.Run(async delegate
                 {
-                    var _ = Task.Run(async delegate
-                    {
-                        await Task.Delay(3500);
-                        try { this.BeginInvoke(new Action(async delegate { await CheckForUpdatesAsync(true); })); } catch { }
-                    });
-                }
+                    await Task.Delay(3500);
+                    try { this.BeginInvoke(new Action(async delegate { await CheckForUpdatesAsync(true); })); } catch { }
+                });
 
                 if (!string.IsNullOrEmpty(currentSteam64))
                 {
@@ -1688,6 +1691,14 @@ namespace LeetifyStatsPC
                     webLeetify.CoreWebView2.Navigate(GITHUB_REPO_URL);
                 }
             }
+            else if (action == "openGithubReleases")
+            {
+                if (leetifyReady && webLeetify.CoreWebView2 != null)
+                {
+                    SetSplitMode(2);
+                    webLeetify.CoreWebView2.Navigate(GITHUB_REPO_URL + "/releases/latest");
+                }
+            }
             else if (action == "switchAccount")
             {
                 await SwitchAccountAsync();
@@ -1833,8 +1844,32 @@ namespace LeetifyStatsPC
             catch { }
         }
 
+        private static bool IsDirectoryWritable(string dir)
+        {
+            if (string.IsNullOrEmpty(dir)) return false;
+            string testPath = Path.Combine(dir, ".update_perm_test_" + Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                using (FileStream fs = new FileStream(testPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    fs.WriteByte(0);
+                }
+                File.Delete(testPath);
+                return true;
+            }
+            catch
+            {
+                try { if (File.Exists(testPath)) File.Delete(testPath); } catch { }
+                return false;
+            }
+        }
+
         private void PushUpdateStateToDash(string statusText)
         {
+            bool writable = IsDirectoryWritable(appDir);
+            string relUrl = string.IsNullOrEmpty(pendingRemoteSha)
+                ? (GITHUB_REPO_URL + "/releases/latest")
+                : (GITHUB_REPO_URL + "/releases/tag/" + pendingRemoteSha);
             PostToDash(new Dictionary<string, object>
             {
                 { "type", "updateStatus" },
@@ -1844,6 +1879,8 @@ namespace LeetifyStatsPC
                 { "latestTag", pendingRemoteSha ?? "" },
                 { "checking", isCheckingUpdate },
                 { "applying", isApplyingUpdate },
+                { "needsElevation", !writable },
+                { "releaseUrl", relUrl },
                 { "statusText", statusText ?? "" },
                 { "repoUrl", GITHUB_REPO_URL }
             });
@@ -1943,72 +1980,196 @@ namespace LeetifyStatsPC
         {
             if (isApplyingUpdate) return;
             isApplyingUpdate = true;
-            PushUpdateStateToDash("正在從 GitHub Release 下載最新套件（無需安裝 Git）...");
+            PushUpdateStateToDash("正在從 GitHub Release 解析並下載最新套件（無需系統管理員或 Git）...");
             SetStatus("正在從 GitHub 下載更新套件...");
 
             try
             {
-                string dlUrl = string.IsNullOrEmpty(pendingDownloadUrl) ? GetLatestReleaseZipFallbackUrl() : pendingDownloadUrl;
+                string dlUrl = pendingDownloadUrl;
+                if (string.IsNullOrEmpty(dlUrl))
+                {
+                    try
+                    {
+                        using (HttpRequestMessage metaReq = new HttpRequestMessage(HttpMethod.Get, GetLatestReleaseApiUrl()))
+                        {
+                            metaReq.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json");
+                            using (HttpResponseMessage metaResp = await http.SendAsync(metaReq))
+                            {
+                                if (metaResp.IsSuccessStatusCode)
+                                {
+                                    string metaBody = await metaResp.Content.ReadAsStringAsync();
+                                    Dictionary<string, object> metaObj = jss.DeserializeObject(metaBody) as Dictionary<string, object>;
+                                    if (metaObj != null)
+                                    {
+                                        string tag = GetStr(metaObj, "tag_name").Trim();
+                                        if (!string.IsNullOrEmpty(tag)) pendingRemoteSha = tag;
+                                        object assetsObj;
+                                        if (metaObj.TryGetValue("assets", out assetsObj) && assetsObj is object[])
+                                        {
+                                            foreach (object a in (object[])assetsObj)
+                                            {
+                                                Dictionary<string, object> am = a as Dictionary<string, object>;
+                                                if (am == null) continue;
+                                                string aname = GetStr(am, "name");
+                                                string aurl = GetStr(am, "browser_download_url");
+                                                if (!string.IsNullOrEmpty(aurl) && aname.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                                                {
+                                                    dlUrl = aurl;
+                                                    if (aname.IndexOf("Download_This", StringComparison.OrdinalIgnoreCase) >= 0) break;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+                if (string.IsNullOrEmpty(dlUrl)) dlUrl = GetLatestReleaseZipFallbackUrl();
+                pendingDownloadUrl = dlUrl;
+
                 string zipPath = Path.Combine(Path.GetTempPath(), "LeetifyStatsPC_Update_" + DateTime.UtcNow.Ticks.ToString() + ".zip");
                 string stageDir = Path.Combine(Path.GetTempPath(), "LeetifyStatsPC_Stage_" + DateTime.UtcNow.Ticks.ToString());
 
-                using (HttpResponseMessage resp = await http.GetAsync(dlUrl))
+                using (HttpClient dlHttp = new HttpClient())
                 {
-                    resp.EnsureSuccessStatusCode();
-                    byte[] bytes = await resp.Content.ReadAsByteArrayAsync();
-                    if (bytes == null || bytes.Length < 10000)
+                    dlHttp.Timeout = TimeSpan.FromSeconds(90);
+                    dlHttp.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "LeetifyStatsPC/3.3");
+                    using (HttpResponseMessage resp = await dlHttp.GetAsync(dlUrl))
                     {
-                        throw new Exception("下載的更新檔大小異常");
+                        resp.EnsureSuccessStatusCode();
+                        byte[] bytes = await resp.Content.ReadAsByteArrayAsync();
+                        if (bytes == null || bytes.Length < 10000 || bytes[0] != 0x50 || bytes[1] != 0x4B)
+                        {
+                            throw new Exception("Downloaded update package is invalid or incomplete.");
+                        }
+                        File.WriteAllBytes(zipPath, bytes);
                     }
-                    File.WriteAllBytes(zipPath, bytes);
                 }
 
                 if (!string.IsNullOrEmpty(pendingRemoteSha)) lastUpdateSha = pendingRemoteSha;
                 SaveSession();
                 SaveDiskCaches();
 
+                bool needsElevation = !IsDirectoryWritable(appDir);
                 string psPath = Path.Combine(Path.GetTempPath(), "LeetifyStatsPC_ApplyUpdate_" + DateTime.UtcNow.Ticks.ToString() + ".ps1");
+                string errLogPath = Path.Combine(Path.GetTempPath(), "LeetifyStatsPC_update_error.log");
                 int myPid = Process.GetCurrentProcess().Id;
                 string safeAppDir = appDir.TrimEnd('\\').Replace("'", "''");
                 string safeZip = zipPath.Replace("'", "''");
                 string safeStage = stageDir.Replace("'", "''");
+                string safeLog = errLogPath.Replace("'", "''");
                 string exePath = Path.Combine(appDir, "LeetifyStatsPC.exe").Replace("'", "''");
 
                 StringBuilder sb = new StringBuilder();
-                sb.AppendLine("$ErrorActionPreference = 'SilentlyContinue'");
+                sb.AppendLine("$ErrorActionPreference = 'Stop'");
+                sb.AppendLine("$ProgressPreference = 'SilentlyContinue'");
                 sb.AppendLine("$pidToWait = " + myPid.ToString());
                 sb.AppendLine("$appDir = '" + safeAppDir + "'");
                 sb.AppendLine("$zipPath = '" + safeZip + "'");
                 sb.AppendLine("$stage = '" + safeStage + "'");
-                sb.AppendLine("Wait-Process -Id $pidToWait -Timeout 15 -ErrorAction SilentlyContinue");
-                sb.AppendLine("Start-Sleep -Milliseconds 700");
-                sb.AppendLine("Expand-Archive -LiteralPath $zipPath -DestinationPath $stage -Force");
-                sb.AppendLine("$allowed = @('LeetifyStatsPC.exe','dashboard.html','app.ico','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll')");
-                sb.AppendLine("foreach ($f in $allowed) {");
-                sb.AppendLine("  $found = Get-ChildItem -LiteralPath $stage -Filter $f -Recurse -File | Select-Object -First 1");
-                sb.AppendLine("  if ($found) { Copy-Item -LiteralPath $found.FullName -Destination (Join-Path $appDir $f) -Force }");
+                sb.AppendLine("$errLog = '" + safeLog + "'");
+                sb.AppendLine("$exePath = '" + exePath + "'");
+                sb.AppendLine("function Copy-SafeFile([string]$src, [string]$dst, [bool]$isDll, [bool]$isExe) {");
+                sb.AppendLine("  if ($isDll -and (Test-Path -LiteralPath $dst)) {");
+                sb.AppendLine("    try {");
+                sb.AppendLine("      $sItem = Get-Item -LiteralPath $src");
+                sb.AppendLine("      $dItem = Get-Item -LiteralPath $dst");
+                sb.AppendLine("      if ($sItem.Length -eq $dItem.Length) {");
+                sb.AppendLine("        $h1 = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash");
+                sb.AppendLine("        $h2 = (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash");
+                sb.AppendLine("        if ($h1 -eq $h2) { return }");
+                sb.AppendLine("      }");
+                sb.AppendLine("    } catch {}");
+                sb.AppendLine("  }");
+                sb.AppendLine("  for ($i = 1; $i -le 12; $i++) {");
+                sb.AppendLine("    try {");
+                sb.AppendLine("      Copy-Item -LiteralPath $src -Destination $dst -Force");
+                sb.AppendLine("      return");
+                sb.AppendLine("    } catch {");
+                sb.AppendLine("      if ($isExe -and $i -ge 5 -and (Test-Path -LiteralPath $dst)) {");
+                sb.AppendLine("        try {");
+                sb.AppendLine("          $old = $dst + '.old'");
+                sb.AppendLine("          if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }");
+                sb.AppendLine("          Move-Item -LiteralPath $dst -Destination $old -Force");
+                sb.AppendLine("          Copy-Item -LiteralPath $src -Destination $dst -Force");
+                sb.AppendLine("          return");
+                sb.AppendLine("        } catch {}");
+                sb.AppendLine("      }");
+                sb.AppendLine("      Start-Sleep -Milliseconds 400");
+                sb.AppendLine("    }");
+                sb.AppendLine("  }");
+                sb.AppendLine("  throw ('Failed to replace file: ' + $dst)");
                 sb.AppendLine("}");
-                sb.AppendLine("$srcStage = Join-Path $stage 'src'");
-                sb.AppendLine("if (Test-Path -LiteralPath $srcStage) {");
-                sb.AppendLine("  $srcDst = Join-Path $appDir 'src'");
-                sb.AppendLine("  New-Item -ItemType Directory -Force -Path $srcDst | Out-Null");
-                sb.AppendLine("  Copy-Item -Path (Join-Path $srcStage '*') -Destination $srcDst -Recurse -Force");
+                sb.AppendLine("try {");
+                sb.AppendLine("  Wait-Process -Id $pidToWait -Timeout 20 -ErrorAction SilentlyContinue");
+                sb.AppendLine("  Start-Sleep -Milliseconds 800");
+                sb.AppendLine("  if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }");
+                sb.AppendLine("  Add-Type -AssemblyName System.IO.Compression.FileSystem");
+                sb.AppendLine("  [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $stage)");
+                sb.AppendLine("  $allowed = @('LeetifyStatsPC.exe','dashboard.html','app.ico','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll')");
+                sb.AppendLine("  foreach ($f in $allowed) {");
+                sb.AppendLine("    $found = Get-ChildItem -LiteralPath $stage -Filter $f -Recurse -File | Select-Object -First 1");
+                sb.AppendLine("    if ($found) {");
+                sb.AppendLine("      $isDll = $f.EndsWith('.dll', [System.StringComparison]::OrdinalIgnoreCase)");
+                sb.AppendLine("      $isExe = $f.Equals('LeetifyStatsPC.exe', [System.StringComparison]::OrdinalIgnoreCase)");
+                sb.AppendLine("      Copy-SafeFile $found.FullName (Join-Path $appDir $f) $isDll $isExe");
+                sb.AppendLine("    }");
+                sb.AppendLine("  }");
+                sb.AppendLine("  $srcStage = Join-Path $stage 'src'");
+                sb.AppendLine("  if (Test-Path -LiteralPath $srcStage) {");
+                sb.AppendLine("    $srcDst = Join-Path $appDir 'src'");
+                sb.AppendLine("    New-Item -ItemType Directory -Force -Path $srcDst | Out-Null");
+                sb.AppendLine("    Copy-Item -Path (Join-Path $srcStage '*') -Destination $srcDst -Recurse -Force");
+                sb.AppendLine("  }");
+                sb.AppendLine("  Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue");
+                sb.AppendLine("  Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue");
+                sb.AppendLine("  Start-Process -FilePath $exePath -WorkingDirectory $appDir");
+                sb.AppendLine("  Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue");
+                sb.AppendLine("} catch {");
+                sb.AppendLine("  $msg = $_.Exception.Message");
+                sb.AppendLine("  try { Set-Content -LiteralPath $errLog -Value ('[' + (Get-Date -Format 's') + '] ' + $msg) -Encoding UTF8 } catch {}");
+                sb.AppendLine("  try {");
+                sb.AppendLine("    Add-Type -AssemblyName System.Windows.Forms");
+                sb.AppendLine("    [System.Windows.Forms.MessageBox]::Show('Update failed: ' + $msg + \"`r`nLog: \" + $errLog, 'LeetifyStatsPC Update', 'OK', 'Error') | Out-Null");
+                sb.AppendLine("  } catch {}");
+                sb.AppendLine("  if (Test-Path -LiteralPath $exePath) { Start-Process -FilePath $exePath -WorkingDirectory $appDir }");
                 sb.AppendLine("}");
-                sb.AppendLine("Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue");
-                sb.AppendLine("Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue");
-                sb.AppendLine("Start-Process -FilePath '" + exePath + "' -WorkingDirectory $appDir");
-                sb.AppendLine("Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue");
                 File.WriteAllText(psPath, sb.ToString(), new UTF8Encoding(false));
-
-                PushUpdateStateToDash("更新套件下載完成，正在保留本機資料並重新啟動...");
-                SetStatus("正在套用更新並重新啟動...");
 
                 ProcessStartInfo psi = new ProcessStartInfo();
                 psi.FileName = "powershell.exe";
                 psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + psPath + "\"";
-                psi.UseShellExecute = false;
-                psi.CreateNoWindow = true;
-                Process.Start(psi);
+                if (needsElevation)
+                {
+                    PushUpdateStateToDash("此資料夾受系統保護，請在授權視窗點擊「是」完成更新...");
+                    SetStatus("等待系統管理員授權以套用更新...");
+                    psi.UseShellExecute = true;
+                    psi.Verb = "runas";
+                    psi.WindowStyle = ProcessWindowStyle.Hidden;
+                }
+                else
+                {
+                    PushUpdateStateToDash("更新套件下載完成，正在保留本機資料並重新啟動...");
+                    SetStatus("正在套用更新並重新啟動...");
+                    psi.UseShellExecute = false;
+                    psi.CreateNoWindow = true;
+                }
+
+                try
+                {
+                    Process.Start(psi);
+                }
+                catch (System.ComponentModel.Win32Exception)
+                {
+                    try { if (File.Exists(psPath)) File.Delete(psPath); } catch { }
+                    try { if (File.Exists(zipPath)) File.Delete(zipPath); } catch { }
+                    isApplyingUpdate = false;
+                    PushUpdateStateToDash("已取消系統管理員授權，未套用更新");
+                    SetStatus("已取消系統管理員授權");
+                    return;
+                }
 
                 Application.Exit();
             }
