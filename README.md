@@ -1,10 +1,12 @@
 # LeetifyStatsPC
 
-**平台：** Windows x64 · **核心：** Rust + WebView2 · **執行方式：** 100% 本機 · **版本：** V4-Rust · **授權：** [MIT](LICENSE)
+**[繁體中文](README.md) · [English](README.en.md)**
+
+**平台：** Windows x64 · **核心：** C# WinForms + WebView2 · **執行方式：** 100% 本機 · **目前版本：** V4 · **授權：** [MIT](LICENSE)
 
 > **非官方開源工具 · 100% 本機執行：** 本專案與 Leetify、Valve Corporation、Steam、FACEIT、csst.at、CSTracker 或 SCOPE.GG 無關。程式不讀取或修改 CS2 遊戲記憶體與遊戲檔案（VAC-safe），沒有後端伺服器，也不收集任何遙測資料。
 
-[簡介](#簡介) · [截圖預覽](#截圖預覽) · [核心功能](#核心功能) · [安裝與升級](#安裝與升級) · [資料與隱私](#資料與隱私) · [技術架構](#技術架構) · [English Overview](#english-overview) · [法律聲明](#legal-notice--disclaimer) · [授權](#license)
+[簡介](#簡介) · [截圖預覽](#截圖預覽) · [核心功能](#核心功能) · [安裝與升級](#安裝與升級) · [資料與隱私](#資料與隱私) · [技術架構](#技術架構) · [法律聲明](#法律聲明與免責聲明) · [授權](#授權)
 
 ---
 
@@ -12,7 +14,7 @@
 
 LeetifyStatsPC 是一個給 **CS2（Counter-Strike 2）玩家** 使用的 Windows 桌面戰績與數據分析工具，把 **Leetify**、**csst.at**、**CSTracker** 與 **SCOPE.GG** 的公開玩家數據整合在同一個視窗裡，不用反覆切分頁查人。
 
-目前主力版本為 **V4-Rust**，以原生 Rust + Microsoft Edge WebView2 開發，所有資料與快取都只留在你自己的電腦資料夾中。程式不經手你的 Steam 密碼、不碰 CS2 遊戲記憶體、不連開發者伺服器；官方 GSI 整合只監聽本機迴環位址 `127.0.0.1:47321`，可安心搭配排位使用。
+目前正式發布版本為 **V4**（C# WinForms + Microsoft Edge WebView2），所有資料與快取都只留在你自己的電腦資料夾中。程式不經手你的 Steam 密碼、不碰 CS2 遊戲記憶體、不連開發者伺服器；官方 GSI 整合只監聽本機迴環位址 `127.0.0.1:47321`，可安心搭配排位使用。
 
 ---
 
@@ -58,10 +60,10 @@ LeetifyStatsPC 是一個給 **CS2（Counter-Strike 2）玩家** 使用的 Window
 
 ## 安裝與升級
 
-### 全新安裝（V4-Rust）
+### 全新安裝（V4）
 
-1. 前往本 repo 的 [GitHub Releases](https://github.com/KaiKai8712/LeetifyStatsPC/releases/tag/V4-Rust)。
-2. 下載 **`aa_Download_This_LeetifyStatsPC_V4_Rust.zip`**。
+1. 前往本 repo 的 [GitHub Releases (`V4`)](https://github.com/KaiKai8712/LeetifyStatsPC/releases/tag/V4)。
+2. 下載 **`aa_Download_This_LeetifyStatsPC.zip`**。
 3. 將壓縮檔完整解壓縮到任意可寫入的資料夾（例如 `D:\Apps\LeetifyStatsPC\`，不建議放在 `Program Files`）。
 4. 執行 **`LeetifyStatsPC.exe`**。
 
@@ -71,18 +73,19 @@ LeetifyStatsPC 是一個給 **CS2（Counter-Strike 2）玩家** 使用的 Window
 
 ### 舊版使用者升級（保留資料）
 
-- 從 [V4-Rust Release](https://github.com/KaiKai8712/LeetifyStatsPC/releases/tag/V4-Rust) 下載 **`Upgrade_to_V4_Rust_KeepData.bat`**，放到原本的程式資料夾中執行，會自動覆蓋執行檔與介面並保留既有登入、設定與快取。
+- 從 [V4 Release](https://github.com/KaiKai8712/LeetifyStatsPC/releases/tag/V4) 下載 **`Upgrade_to_V4_KeepData.bat`**，放到原本的程式資料夾中執行，會自動覆蓋執行檔與介面並保留既有登入、設定與快取。
 - 後續也可直接在程式內 **「設定 → 語言、同步與更新」** 手動檢查或啟用自動更新。
 
-### 打包內容（`aa_Download_This_LeetifyStatsPC_V4_Rust.zip`，不含任何個人資料）
+### 打包內容（`aa_Download_This_LeetifyStatsPC.zip`，不含任何個人資料）
 
 | 檔案／資料夾 | 說明 |
 | :--- | :--- |
-| `LeetifyStatsPC.exe` | 原生 Rust 編譯的 Windows x64 執行檔 |
+| `LeetifyStatsPC.exe` | Windows x64 桌面執行檔（C# WinForms） |
 | `dashboard.html` | 前端戰績介面、圖表與個人競技分析中心 |
 | `app.ico` | 應用程式圖示 |
-| `src-rust/` | 對應版本的 Rust 原始碼（`Cargo.toml`、`build.rs`、`src/*.rs`） |
-| `.gitignore` | 避免個人設定與快取被誤提交的忽略規則 |
+| `Microsoft.Web.WebView2.*.dll` / `WebView2Loader.dll` | Microsoft Edge WebView2 執行階段相依函式庫 |
+| `src/LeetifyStatsPC.cs` | 單檔 C# 主程式原始碼 |
+| `src/rebuild_LeetifyStatsPC.bat` | 本機一鍵重新編譯腳本 |
 
 ---
 
@@ -93,63 +96,22 @@ LeetifyStatsPC 是一個給 **CS2（Counter-Strike 2）玩家** 使用的 Window
 - **本機檔案清單：** `session.json`、`prefs.json`、`cache_*.json`（對局與個人檔案快取）與 `WebView2Data/`（內嵌瀏覽器資料）。這些檔案只存在你的電腦，不會上傳到任何外部伺服器。
 - **`session.json` 儲存方式提醒：** `session.json` 目前以 **明文 JSON** 格式儲存在本機，內容包含你的 `steam64` ID、介面設定，以及你自行填入的 `apiKey`（Leetify API Key，若有填寫）。**請勿將整個程式資料夾或 `session.json` 打包分享給別人。**
 - **帳號登入方式：** 登入是透過內嵌的 **Microsoft Edge WebView2** 直接開啟 Leetify 官方網站進行，**本程式不經手、不讀取也不儲存你的 Steam 密碼**。
-- **軟體更新與校驗：** 更新檔直接從 GitHub Releases API（`releases/tags/V4-Rust`）取得，程式會比對 Release 回傳的 SHA-256 `digest` 與本機 `dashboard.html`、`LeetifyStatsPC.exe` 雜湊值，以判斷是否有新版或熱修更新。
+- **軟體更新與校驗：** 更新檔直接從 GitHub Releases API 取得，程式會比對 Release 回傳的 SHA-256 `digest` 與本機 `dashboard.html`、`LeetifyStatsPC.exe` 雜湊值，以判斷是否有新版或熱修更新。
 
 ---
 
 ## 技術架構
 
-- **主程式（`rust/src/`）：** 原生 **Rust**（Edition 2021）搭配 **`webview2-com` 0.33**、`windows` crate 0.58、`tokio`、`reqwest`（`rustls-tls`）、`serde_json`、`sha2`、`zip`、`winreg`、`rfd`。
-  - `rust/src/main.rs`：視窗生命週期、雙 WebView2 分割視圖、系統匣與訊息橋接。
-  - `rust/src/api.rs`：Leetify Public API 請求與限流（每次公開 API 請求間隔 `>= 650ms`，遇到 `HTTP 429` 自動冷卻 60 秒）。
-  - `rust/src/state.rs`：本機 `session.json`、`prefs.json`、`cache_*.json` 讀寫與隔離的 Inspector 狀態。
-  - `rust/src/gsi.rs`：CS2 官方 GSI HTTP 監聽器，僅綁定 `127.0.0.1:47321`，並協助自動安裝 `gamestate_integration_leetifystats.cfg`。
-  - `rust/src/scrapers.rs`：在使用者本機 WebView2 中針對公開頁面進行被動式資料讀取。
-  - `rust/src/updater.rs`：GitHub Releases 檢查、SHA-256 雜湊比對與保留資料升級流程。
-  - `rust/src/clipboard.rs`：戰績圖卡剪貼簿寫入。
-- **前端介面（`rust/assets/dashboard.html`）：** 單檔 HTML / CSS / JavaScript，包含對局視圖、個人檔案、表現紀錄、好友中心與 CS2 個人競技分析中心。
-- **自動建置（`.github/workflows/build-rust.yml`）：** 透過 GitHub Actions 在 `windows-latest` 環境編譯 Release 版本並封裝發布。
+- **主程式（`LeetifyStatsPC.cs`）：** 單檔 **C# .NET WinForms + 雙 WebView2** 架構，共享 `CoreWebView2Environment`、支援單一實例 `Mutex` 喚醒機制、系統匣常駐與保留資料更新。
+- **API 限流與快取：** 公開 API 請求內建節流間隔與 `HTTP 429` 冷卻退避，搭配本機 `cache_*.json` 快取與 Encounter 索引。
+- **CS2 官方 GSI：** 僅綁定本機迴環位址 `127.0.0.1:47321`，可自動安裝 `gamestate_integration_leetifystats.cfg`（不需系統管理員權限，不碰遊戲記憶體）。
+- **前端介面（`dashboard.html`）：** 單檔 HTML / CSS / JavaScript，包含對局視圖、個人檔案、表現紀錄、好友中心與 CS2 個人競技分析中心。
+
+<sub>註：repo 內的 `rust/` 目錄為實驗性開發中的 Rust 版本原始碼，目前尚未正式發布至 Releases。</sub>
 
 ---
 
-## English Overview
-
-<details>
-<summary><b>Click to expand English documentation</b></summary>
-
-### Overview
-
-LeetifyStatsPC is a Windows desktop companion utility for Counter-Strike 2 (CS2) players to inspect match analytics, player cards, career profiles, and multi-source stats from **Leetify**, **csst.at**, **CSTracker**, and **SCOPE.GG** in one interface.
-
-The current flagship build (**V4-Rust**) is written in native **Rust + WebView2 (`webview2-com`)** with frontend assets in `rust/assets/dashboard.html`, built via GitHub Actions (`.github/workflows/build-rust.yml`). It runs **100% locally on your Windows PC** with no backend server, no telemetry, and no reading/modification of CS2 game memory or files (VAC-safe).
-
-### Top Features
-
-- **Multi-Source Player Lookup:** Paste a Steam64 ID or profile URL from Leetify, csst.at, CSTracker, or SCOPE.GG to inspect blended public stats or browse the source side-by-side in the 50/50 split pane.
-- **VAC & Platform Ban Badges:** Highlights recorded VAC, Steam, or external platform bans on player cards, match pickers, and profiles.
-- **Encounter Counter & Notes:** Counts how many cached matches you have played with or against each player, with custom tags and notes.
-- **1v1 Head-to-Head Compare:** Compare any two players side-by-side with a 6-axis radar chart and metric comparison bars.
-- **CS2 Official GSI Live Scores & Post-Match Auto-Sync:** Listens strictly on `127.0.0.1:47321` and triggers sync automatically when a match finishes.
-
-### Installation & Updates
-
-1. Download **`aa_Download_This_LeetifyStatsPC_V4_Rust.zip`** from [GitHub Releases (`V4-Rust`)](https://github.com/KaiKai8712/LeetifyStatsPC/releases/tag/V4-Rust).
-2. Extract to a writable folder and run **`LeetifyStatsPC.exe`**.
-3. Existing users can run **`Upgrade_to_V4_Rust_KeepData.bat`** to upgrade while preserving local data.
-4. Note: The binary is unsigned, so Windows SmartScreen may show a warning. Only download from this repository's Releases page and verify the SHA-256 hash against the release asset digest.
-
-### Data & Privacy
-
-- All files (`session.json`, `prefs.json`, `cache_*.json`, `WebView2Data/`) remain strictly in your local app folder and are never uploaded to any developer server.
-- `session.json` is stored in **plain-text JSON** (including `steam64` and your optional Leetify `apiKey`). Do not share your app folder publicly.
-- Login runs directly against the official Leetify website inside the embedded WebView2 browser; this app never handles your Steam password.
-- Updates are fetched from GitHub Releases and compared using SHA-256 `digest` values.
-
-</details>
-
----
-
-## Legal Notice & Disclaimer
+## 法律聲明與免責聲明
 
 1. **非官方專案與商標聲明：** 本專案為獨立、非商業的開源工具，與 Leetify、Valve Corporation、Steam、FACEIT、csst.at、CSTracker 或 SCOPE.GG 無關，亦未獲其背書或贊助。所有名稱、商標與圖示均屬各自權利人所有。
 2. **VAC-Safe（不干預遊戲行程）：** 本程式僅透過公開 API、內嵌 WebView2 網頁與選配的 CS2 官方 **Game State Integration（GSI）**（`127.0.0.1:47321`）運作，不讀取、修改、Hook 或注入任何 CS2 遊戲檔案、記憶體或 Valve Anti-Cheat（VAC）。
@@ -159,8 +121,6 @@ The current flagship build (**V4-Rust**) is written in native **Rust + WebView2 
 
 ---
 
-## License
+## 授權
 
 本專案採用 [MIT License](LICENSE) 授權（Copyright © 2026 KaiKai8712）。
-
-<sub>註：根目錄的 `LeetifyStatsPC.cs` 為舊版 C# 遺留程式碼，已封存不再作為目前發布版本使用。</sub>
