@@ -289,7 +289,7 @@ export function applyLanguageUI() {
   syncSplashSettingsUI();
   const st = document.getElementById("updateStatusText");
   if (st && (st.textContent.indexOf("尚未檢查") >= 0 || st.textContent.indexOf("Not checked") >= 0)) {
-    st.textContent = state.lang === "en" ? "Current Version: V6.0 · Not checked yet" : "目前版本：V6.0 · 尚未檢查更新";
+    st.textContent = state.lang === "en" ? "Current Version: V6 · Not checked yet" : "目前版本：V6 · 尚未檢查更新";
   }
   const bSelf = document.getElementById("rvBtnSelf");
   if (bSelf) bSelf.textContent = dict.myRecords;

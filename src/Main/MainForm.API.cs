@@ -310,7 +310,9 @@ namespace LeetifyStatsPC
 
                 string localDashSha = ComputeFileSha256Hex(Path.Combine(ResolveWebRootDir(), "dashboard.html"));
                 string localExeSha = ComputeFileSha256Hex(Application.ExecutablePath);
-                bool tagDiff = !string.Equals(remoteTag, APP_VERSION, StringComparison.OrdinalIgnoreCase);
+                string normRemoteTag = Regex.Replace((remoteTag ?? "").Trim(), @"\.0$", "", RegexOptions.IgnoreCase);
+                string normLocalTag = Regex.Replace((APP_VERSION ?? "").Trim(), @"\.0$", "", RegexOptions.IgnoreCase);
+                bool tagDiff = !string.Equals(normRemoteTag, normLocalTag, StringComparison.OrdinalIgnoreCase);
                 bool dashDiff = !string.IsNullOrEmpty(remoteDashSha) && !string.IsNullOrEmpty(localDashSha) && !string.Equals(remoteDashSha, localDashSha, StringComparison.OrdinalIgnoreCase);
                 bool exeDiff = !string.IsNullOrEmpty(remoteExeSha) && !string.IsNullOrEmpty(localExeSha) && !string.Equals(remoteExeSha, localExeSha, StringComparison.OrdinalIgnoreCase);
                 bool foundNew = tagDiff || dashDiff || exeDiff;

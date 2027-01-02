@@ -41,7 +41,7 @@ namespace LeetifyStatsPC
         private const int DWMWA_CAPTION_COLOR = 35;
         private const int DWMWA_TEXT_COLOR = 36;
 
-        private const string APP_VERSION = "V6.0";
+        private const string APP_VERSION = "V6";
         private const string APP_DISPLAY_TAG = "";
         private const bool BETA_DEV_DISABLE_AUTO_UPDATE = false;
         private static readonly byte[] DpapiEntropy = Encoding.UTF8.GetBytes("LeetifyStatsPC::ApiKey::v1");
