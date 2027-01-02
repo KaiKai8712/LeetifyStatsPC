@@ -207,6 +207,16 @@ namespace LeetifyStatsPC
                 string cfgPath = Path.Combine(cfgDir, "gamestate_integration_leetifystats.cfg");
                 if (!File.Exists(cfgPath)) return;
                 string cur = File.ReadAllText(cfgPath, Encoding.UTF8);
+                Match tm = Regex.Match(cur, "\"token\"\\s+\"([A-Za-z0-9_\\-]{8,128})\"", RegexOptions.IgnoreCase);
+                if (tm.Success)
+                {
+                    string cfgToken = tm.Groups[1].Value;
+                    if (!string.Equals(gsiAuthToken, cfgToken, StringComparison.Ordinal))
+                    {
+                        gsiAuthToken = cfgToken;
+                        SaveSession();
+                    }
+                }
                 if (cur.IndexOf("\"player_weapons\"", StringComparison.OrdinalIgnoreCase) < 0 ||
                     cur.IndexOf("\"map_round_wins\"", StringComparison.OrdinalIgnoreCase) < 0 ||
                     cur.IndexOf("\"bomb\"", StringComparison.OrdinalIgnoreCase) < 0 ||
