@@ -2,11 +2,11 @@
 
 **[繁體中文](README.md) · [English](README.en.md)**
 
-**平台：** Windows x64 · **核心：** C# WinForms + WebView2 · **執行方式：** 100% 本機 · **目前版本：** V5 · **授權：** [MIT](LICENSE)
+**平台：** Windows x64 · **核心：** C# WinForms + WebView2 · **執行方式：** 100% 本機 · **目前版本：** V6 · **授權：** [MIT](LICENSE)
 
 > **非官方開源工具 · 100% 本機執行：** 本專案與 Leetify、Valve Corporation、Steam、FACEIT、csst.at、CSTracker 或 SCOPE.GG 無關。程式不讀取或修改 CS2 遊戲記憶體與遊戲檔案（VAC-safe），沒有後端伺服器，也不收集任何遙測資料。
 
-[簡介](#簡介) · [V5 新增功能](#v5-新增功能) · [截圖預覽（Glass 主主題）](#截圖預覽glass-主主題) · [多主題演示](#多主題演示) · [核心功能](#核心功能) · [安裝與升級](#安裝與升級) · [資料與隱私](#資料與隱私) · [技術架構](#技術架構) · [法律聲明](#法律聲明與免責聲明) · [授權](#授權)
+[簡介](#簡介) · [V6 新增功能](#v6-新增功能) · [截圖預覽（Glass 主主題）](#截圖預覽glass-主主題) · [多主題演示](#多主題演示) · [核心功能](#核心功能) · [安裝與升級](#安裝與升級) · [資料與隱私](#資料與隱私) · [技術架構](#技術架構) · [法律聲明](#法律聲明與免責聲明) · [授權](#授權)
 
 ---
 
@@ -14,11 +14,21 @@
 
 LeetifyStatsPC 是一個給 **CS2（Counter-Strike 2）玩家** 使用的 Windows 桌面戰績與競技分析工具，把 **Leetify**、**csst.at**、**CSTracker** 與 **SCOPE.GG** 的公開玩家數據整合在同一個視窗裡，不用反覆切分頁查人。
 
-目前正式發布版本為 **V5**（C# WinForms + Microsoft Edge WebView2），所有資料與快取都只留在你自己的電腦資料夾中。程式不經手你的 Steam 密碼、不碰 CS2 遊戲記憶體、不連開發者伺服器；官方 GSI 整合只監聽本機迴環位址 `127.0.0.1:47321`，可安心搭配排位使用。
+目前正式發布版本為 **V6**（C# WinForms + Microsoft Edge WebView2），所有資料與快取都只留在你自己的電腦資料夾中。程式不經手你的 Steam 密碼、不碰 CS2 遊戲記憶體、不連開發者伺服器；官方 GSI 整合只監聽本機迴環位址 `127.0.0.1:47321`，可安心搭配排位使用。
 
 ---
 
-## V5 新增功能
+## V6 新增功能
+
+- **頂部工具列方案 A 與快捷鍵：** 改為三欄置中配置（左帳號／中 `數據 ｜ 分割 ｜ 網頁`／右精簡狀態＋`↻ 同步 ▾` 收納補抓官方 A/U、切換帳號、同步與 GSI 設定），支援 `Alt+1 / 2 / 3`、`Ctrl+R`；修正下拉選單點擊收合、超出視窗與白邊問題。
+- **去方框化視覺重設計與細拉條：** 預設採用 **Sharp 直角主結構＋微圓角控制項＋細線分區**（浮動選單保留 `8px`、左下 Profile 與設定保留 `10px` 圓角）；重設計全站深／淺細捲動條；修復淺色主題右側比分與標籤白字隱形。
+- **Medal.tv 風格全螢幕設定頁＋8 項新自訂：** 左側分組搜尋導覽＋右側置中 Hero 標題；**一般設定**新增預設啟動頁、預設玩家排序、日期時間格式、快捷鍵開關與首頁摘要列開關；**外觀設定**新增圓角風格（`Sharp / Minimal / Soft`）、版面密度（`Compact / Balanced / Spacious`）與炸魚標籤顯示模式。
+- **4 款滿版去邊戰績圖卡＋即時預覽與 PNG 匯出：** 支援 **電競戰報／極簡海報／純白簡報／霓虹黑金**，修正 OP 與 Rating 重疊及 emoji 截斷，支援複製剪貼簿與另存 PNG。
+- **F1–F5 零額外 API 競技洞察：** 新增狀態熱度分析、雙排默契排行榜、最佳排位時段、連敗疲勞提醒與本機 GSI 經濟復盤。
+- **Rank & FACEIT 算法硬化與架構模組化：** 改為 13 個 C# partial class 與 29 個原生 ES Modules（0 循環依賴）；FACEIT `level`/`elo` 改由單一候選勝出；支援 DPAPI 加密儲存 API Key、防 429 限流與冷卻持久化、GSI 觀戰鎖定保護與純 Windows SMTC 免登入音樂控制。
+- **極簡 `_internal\` 攜帶版打包：** 解壓縮後根目錄僅有 `LeetifyStatsPC.exe`、`Setup_LeetifyStatsPC.bat` 與 `_internal\`，乾淨無雜檔。
+
+### V5 重點回顧
 
 相較於 V4，**V5** 完成全面性的介面工作流程重構與穩定性修復：
 
@@ -113,11 +123,11 @@ LeetifyStatsPC 是一個給 **CS2（Counter-Strike 2）玩家** 使用的 Window
 
 ## 安裝與升級
 
-### 全新安裝（V5）
+### 全新安裝（V6）
 
-1. 前往本 repo 的 [GitHub Releases (`V5`)](https://github.com/KaiKai8712/LeetifyStatsPC/releases/tag/V5)。
-2. 下載 **`aa_Download_This_LeetifyStatsPC.zip`**。
-3. 將壓縮檔完整解壓縮到任意可寫入的資料夾（例如 `D:\Apps\LeetifyStatsPC\`，不建議放在 `Program Files`）。
+1. 前往本 repo 的 [GitHub Releases (`V6`)](https://github.com/KaiKai8712/LeetifyStatsPC/releases/tag/V6)。
+2. 下載 **`aa_Download_This_LeetifyStatsPC.zip`**（內含無資料、無內建 API Key 的乾淨攜帶版）。
+3. 將壓縮檔完整解壓縮到任意可寫入的資料夾（例如 `D:\Apps\LeetifyStatsPC\`，不建議放在 `Program Files`），根目錄僅包含 `LeetifyStatsPC.exe`、`Setup_LeetifyStatsPC.bat` 與 `_internal\`。
 4. 執行 **`LeetifyStatsPC.exe`**。
 
 > **關於 Windows SmartScreen 警告：** `LeetifyStatsPC.exe` 為個人開源專案編譯，**未購買商業數位簽章**，首次執行時 Windows SmartScreen 可能會跳出「已保護您的電腦」提示。請確認：

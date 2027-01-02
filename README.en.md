@@ -2,11 +2,11 @@
 
 **[繁體中文](README.md) · [English](README.en.md)**
 
-**Platform:** Windows x64 · **Runtime:** C# WinForms + WebView2 · **Execution:** 100% Local · **Current Release:** V5 · **License:** [MIT](LICENSE)
+**Platform:** Windows x64 · **Runtime:** C# WinForms + WebView2 · **Execution:** 100% Local · **Current Release:** V6 · **License:** [MIT](LICENSE)
 
 > **Unofficial & 100% Local:** LeetifyStatsPC is an independent, non-commercial desktop companion app for Counter-Strike 2 (CS2) match statistics. It never reads or modifies CS2 game memory or files (VAC-safe), has no backend server, collects no telemetry, and is **not affiliated with or endorsed by Leetify, Valve Corporation, Steam, FACEIT, csst.at, CSTracker, or SCOPE.GG**.
 
-[Overview](#overview) · [What's New in V5](#whats-new-in-v5) · [Screenshots (Glass Primary)](#screenshots-glass-primary) · [Theme Showcase](#theme-showcase) · [Key Features](#key-features) · [Installation & Updates](#installation--updates) · [Data & Privacy](#data--privacy) · [Technical Architecture](#technical-architecture) · [Legal Notice](#legal-notice--disclaimer) · [License](#license)
+[Overview](#overview) · [What's New in V6](#whats-new-in-v6) · [Screenshots (Glass Primary)](#screenshots-glass-primary) · [Theme Showcase](#theme-showcase) · [Key Features](#key-features) · [Installation & Updates](#installation--updates) · [Data & Privacy](#data--privacy) · [Technical Architecture](#technical-architecture) · [Legal Notice](#legal-notice--disclaimer) · [License](#license)
 
 ---
 
@@ -14,11 +14,21 @@
 
 LeetifyStatsPC is a Windows desktop utility built for Counter-Strike 2 (CS2) players to inspect match analytics, player cards, career profiles, and multi-source player insights from **Leetify**, **csst.at**, **CSTracker**, and **SCOPE.GG** in one dedicated window.
 
-The current official release is **V5** (C# WinForms + Microsoft Edge WebView2). All data and caches stay strictly in your local application folder. The app never handles your Steam password, never touches CS2 game memory, and connects to no developer server. Optional CS2 Game State Integration (GSI) listens exclusively on loopback `127.0.0.1:47321`.
+The current official release is **V6** (C# WinForms + Microsoft Edge WebView2). All data and caches stay strictly in your local application folder. The app never handles your Steam password, never touches CS2 game memory, and connects to no developer server. Optional CS2 Game State Integration (GSI) listens exclusively on loopback `127.0.0.1:47321`.
 
 ---
 
-## What's New in V5
+## What's New in V6
+
+- **Top Bar Option A & Shortcuts:** Centered 3-column layout (Account left / `Stats | Split | Web` segmented control center / compact status + `↻ Sync ▾` dropdown right housing Fetch Official A/U, Switch Account, and Sync & GSI Settings), with `Alt+1/2/3` and `Ctrl+R`. Fixed dropdown toggle, window overflow, and white gutter issues.
+- **De-boxed Sharp UI & Custom Scrollbars:** Default **Sharp** structural surfaces (`0px` outer radius, selective micro-radius for controls; floating popovers keep `8px`, bottom-left Profile & Settings keep `10px`), sleek dark/light scrollbars, and fixed Light Theme score contrast.
+- **Medal.tv-Style Full-Screen Settings + 8 New Options:** Grouped searchable sidebar and centered hero header; **General** adds Default Start Page, Default Sort, Date/Time Format, Shortcuts toggle, and Home Summary toggle; **Appearance** adds Corner Radius Style (`Sharp / Minimal / Soft`), Layout Density (`Compact / Balanced / Spacious`), and Smurf Badge Display.
+- **4 Borderless Share Card Styles + Live Preview & PNG Export:** `Esports Dark`, `Minimal Poster`, `Clean Light`, and `Obsidian` full-bleed `1200×630` cards with non-overlapping OP/Rating columns, emoji-safe truncation, clipboard copy, and Save PNG dialog.
+- **F1–F5 Zero-Extra-API Competitive Insights:** Form Heat, Duo Synergy, Best Queue Hours, Fatigue Alert, and Local GSI Economy Review.
+- **Rank/FACEIT Hardening & Modular Architecture:** 13 C# partial classes and 29 native ES Modules (0 circular deps), coherent single-candidate FACEIT normalization, DPAPI-encrypted optional API Key storage, anti-429 persisted cooldown, strict GSI spectator guard, and zero-login Windows SMTC media controls.
+- **Ultra-Clean `_internal\` Portable Package:** Root folder contains only `LeetifyStatsPC.exe`, `Setup_LeetifyStatsPC.bat`, and `_internal\`.
+
+### V5 Highlights
 
 **V5** introduces a full UI/UX workflow redesign alongside reliability and zero-key data fixes:
 
@@ -113,11 +123,11 @@ Top 5 highlights:
 
 ## Installation & Updates
 
-### Fresh Install (V5)
+### Fresh Install (V6)
 
-1. Go to [GitHub Releases (`V5`)](https://github.com/KaiKai8712/LeetifyStatsPC/releases/tag/V5).
-2. Download **`aa_Download_This_LeetifyStatsPC.zip`**.
-3. Extract to any writable folder (e.g., `D:\Apps\LeetifyStatsPC\`; avoid `Program Files`).
+1. Go to [GitHub Releases (`V6`)](https://github.com/KaiKai8712/LeetifyStatsPC/releases/tag/V6).
+2. Download **`aa_Download_This_LeetifyStatsPC.zip`** (clean zero-data, zero-API-key portable release).
+3. Extract to any writable folder (e.g., `D:\Apps\LeetifyStatsPC\`; avoid `Program Files`). Root contains only `LeetifyStatsPC.exe`, `Setup_LeetifyStatsPC.bat`, and `_internal\`.
 4. Run **`LeetifyStatsPC.exe`**.
 
 > **Windows SmartScreen Warning:** `LeetifyStatsPC.exe` is an unsigned indie open-source binary, so Windows SmartScreen may show a warning on first launch. Only download from this repository's [Releases page](https://github.com/KaiKai8712/LeetifyStatsPC/releases), and optionally verify its SHA-256 hash in PowerShell with `Get-FileHash LeetifyStatsPC.exe -Algorithm SHA256` against the release asset `digest`.
