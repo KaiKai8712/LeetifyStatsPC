@@ -6,7 +6,7 @@
 
 > **Unofficial & 100% Local:** LeetifyStatsPC is an independent, non-commercial desktop companion app for Counter-Strike 2 (CS2) match statistics. It never reads or modifies CS2 game memory or files (VAC-safe), has no backend server, collects no telemetry, and is **not affiliated with or endorsed by Leetify, Valve Corporation, Steam, FACEIT, csst.at, CSTracker, or SCOPE.GG**.
 
-[Overview](#overview) · [What's New in V6](#whats-new-in-v6) · [Screenshots (Glass Primary)](#screenshots-glass-primary) · [Theme Showcase](#theme-showcase) · [Key Features](#key-features) · [Installation & Updates](#installation--updates) · [Data & Privacy](#data--privacy) · [Technical Architecture](#technical-architecture) · [Legal Notice](#legal-notice--disclaimer) · [License](#license)
+[Overview](#overview) · [Screenshots (Glass Primary)](#screenshots-glass-primary) · [Theme Showcase](#theme-showcase) · [Key Features](#key-features) · [Installation & Updates](#installation--updates) · [Data & Privacy](#data--privacy) · [Technical Architecture](#technical-architecture) · [Legal Notice](#legal-notice--disclaimer) · [License](#license)
 
 ---
 
@@ -15,32 +15,6 @@
 LeetifyStatsPC is a Windows desktop utility built for Counter-Strike 2 (CS2) players to inspect match analytics, player cards, career profiles, and multi-source player insights from **Leetify**, **csst.at**, **CSTracker**, and **SCOPE.GG** in one dedicated window.
 
 The current official release is **V6** (C# WinForms + Microsoft Edge WebView2). All data and caches stay strictly in your local application folder. The app never handles your Steam password, never touches CS2 game memory, and connects to no developer server. Optional CS2 Game State Integration (GSI) listens exclusively on loopback `127.0.0.1:47321`.
-
----
-
-## What's New in V6
-
-- **Top Bar Option A & Shortcuts:** Centered 3-column layout (Account left / `Stats | Split | Web` segmented control center / compact status + `↻ Sync ▾` dropdown right housing Fetch Official A/U, Switch Account, and Sync & GSI Settings), with `Alt+1/2/3` and `Ctrl+R`. Fixed dropdown toggle, window overflow, and white gutter issues.
-- **De-boxed Sharp UI & Custom Scrollbars:** Default **Sharp** structural surfaces (`0px` outer radius, selective micro-radius for controls; floating popovers keep `8px`, bottom-left Profile & Settings keep `10px`), sleek dark/light scrollbars, and fixed Light Theme score contrast.
-- **Full-Screen Settings + 8 New Options:** Grouped searchable sidebar and centered hero header; **General** adds Default Start Page, Default Sort, Date/Time Format, Shortcuts toggle, and Home Summary toggle; **Appearance** adds Corner Radius Style (`Sharp / Minimal / Soft`), Layout Density (`Compact / Balanced / Spacious`), and Smurf Badge Display.
-- **4 Borderless Share Card Styles + Live Preview & PNG Export:** `Esports Dark`, `Minimal Poster`, `Clean Light`, and `Obsidian` full-bleed `1200×630` cards with non-overlapping OP/Rating columns, emoji-safe truncation, clipboard copy, and Save PNG dialog.
-- **F1–F5 Zero-Extra-API Competitive Insights:** Form Heat, Duo Synergy, Best Queue Hours, Fatigue Alert, and Local GSI Economy Review.
-- **Rank/FACEIT Hardening & Modular Architecture:** 13 C# partial classes and 29 native ES Modules (0 circular deps), coherent single-candidate FACEIT normalization, DPAPI-encrypted optional API Key storage, anti-429 persisted cooldown, strict GSI spectator guard, and zero-login Windows SMTC media controls.
-- **Ultra-Clean `_internal\` Portable Package:** Root folder contains only `LeetifyStatsPC.exe`, `Setup_LeetifyStatsPC.bat`, and `_internal\`.
-
-### V5 Highlights
-
-**V5** introduces a full UI/UX workflow redesign alongside reliability and zero-key data fixes:
-
-- **Hover-Expand Bottom-Left Sidebar & Standalone Profile Card:** Removed redundant top-left logo and duplicate toolbar avatar. The sidebar stays collapsed (`64px` icon strip) and smoothly expands on hover (`252px`) without shifting page content or bouncing vertically. Anchored at the bottom is an enlarged bordered Profile card (avatar, full wrapped name, Steam64 ID) paired with a matching outline Settings gear button.
-- **Full MATCH Analysis Homepage (`Overview`):** Displays the complete 5v5 match workspace directly on the homepage with **5 analysis tabs** (`Overview`, `Player Stats`, `Team Analysis`, **new `Round Analysis`**, and `Utility & Details`). Automatically hides non-live banners and session recap bars on the homepage when no live match is running.
-- **Dedicated `Match Analysis` Page (Last 10 Matches Preserved):** Independent sidebar entry housing the full 10-match table with map, win/loss/draw, date, and keyword filters plus `Prev / Next` controls synchronized with full analysis below.
-- **Dedicated `Search` Page (`Ctrl+K`):** Moved global player search out of every page header into its own inline page with zero z-index layering conflicts, supporting arrow-key navigation, instant `VS`, and friend actions.
-- **Standalone `1v1 Compare` Workspace:** Player A/B slot cards, `Swap A/B`, normalized 6-axis radar chart, 11 horizontal comparison bars with `Δ` diffs (lower-is-better polarity for `Preaim°` and `TTD`).
-- **Evidence-Based `AI Coaching`:** Period selector (`10 / 20 / 30 / All`), confidence badges, clickable Top 3 bottleneck evidence drawers linking directly to matching games, separated Observed Facts vs Training Advice, and Recent 10M vs Prior 10M improvement tracking.
-- **Zero-Key Full Data Hydration (Beyond 5 Matches):** Fixed cross-thread `PostToDash` crashes and raw stub returns so background hydration progressively pushes up to **100 full matches**. Career profiles (`Quick Telemetry`, `Aim & Util`, grenade totals, Map Ban/Pick, and `Recent`) automatically backfill from cached matches when public mini-profiles omit stats.
-- **Previous Completed Round GSI Tracking:** Reuses the existing single loopback GSI listener (`127.0.0.1:47321`), locking previous round stats (`WIN/LOSS`, score, K/D/A, damage, headshots) on `round.phase === "over"` and retaining them throughout the next round (`Utility Damage` honestly displays `N/A`).
-- **100% English Localization & Tray Fix:** Completed English translation coverage (`0` CJK characters in English mode) and removed `ShowInTaskbar` handle recreation that caused a blank gray window on close.
 
 ---
 
@@ -109,13 +83,17 @@ Top 5 highlights:
 <details>
 <summary><b>Expand full feature list</b></summary>
 
+- **Top Toolbar & Hover-Expand Sidebar:** Centered 3-column top bar (Account / `Stats | Split | Web` / compact status + `↻ Sync ▾` dropdown housing Fetch Official A/U, Switch Account, and Sync & GSI Settings). The left sidebar stays collapsed (`64px`) and smoothly expands on hover (`252px`), with a rounded Profile card and Settings gear anchored at the bottom.
+- **Full Match Analysis & Dedicated 10-Match List:** `Overview` displays the complete 5v5 workspace with **4 streamlined analysis tabs** (`Overview`, `Player Stats`, `Team & Utility`, `Round Analysis`). `Match Analysis` houses the filterable 10-match list with `Prev / Next` controls; zero-key hydration progressively loads up to **100 full matches** in the background.
+- **De-boxed UI, Themes & Full-Screen Settings:** Sharp structural surfaces with selective micro-radius controls (popovers keep `8px`, bottom-left Profile & Settings keep `10px`), **5 built-in themes + System**, sleek custom scrollbars, and a searchable **Full-Screen Settings** page with Default Start Page, Default Sort, Date/Time Format, Shortcuts toggle, Home Summary toggle, Corner Radius Style (`Sharp / Minimal / Soft`), Layout Density (`Compact / Balanced / Spacious`), and Smurf Badge Display.
+- **4 Borderless Share Card Styles (Preview & PNG Export):** `Esports Dark`, `Minimal Poster`, `Clean Light`, and `Obsidian` full-bleed `1200×630` cards with live preview, non-overlapping OP/Rating columns, clipboard copy, and Save PNG dialog.
+- **Evidence-Based AI Coaching & Zero-API Insights:** Period selector (`10 / 20 / 30 / All`), clickable bottleneck evidence drawers, improvement tracker, plus **Form Heat, Duo Synergy, Best Queue Hours, Fatigue Alert, and Local GSI Economy Review**.
+- **Dedicated Search (`Ctrl+K`) & `1v1 Compare`:** Inline search with arrow-key navigation, instant `VS` 6-axis radar comparison, and `Δ` diffs.
 - **Full-Screen Isolated Player Inspector:** Click any player to open isolated **Match / Profile / Records** sub-tabs with breadcrumbs and multi-level Back navigation.
-- **Standalone Friends Hub:** Inspecting strangers never auto-adds them; use explicit `☆ / ★` buttons to manage **My Friends**, **Recent Lookups**, and **Suggested Teammates**.
-- **Scoped Auto-Sync:** Automatically fetches supplemental `csst.at` data **only for your own profile and manually saved friends**; strangers remain on-demand.
-- **OP Score & MVP / ACE Badges:** Calculates `0.0–10.0` match impact scores and lobby rankings.
-- **Records Charts & PNG Share Cards:** Toggle line/bar charts, MA5 moving average, and copy shareable PNG cards (`Ctrl+V` into Discord).
-- **Global Shortcuts:** `Ctrl+K` opens Search, `Alt+←` navigates back, `Escape` closes popovers/modals.
-- **Startup Splash & In-App Updates:** Customize splash (B&W / GIF / MP4 / Off) and check or install GitHub Releases updates directly inside Settings.
+- **Standalone Friends Hub:** Inspecting strangers never auto-adds them; use explicit `☆ / ★` buttons to manage **My Friends**, **Recent Lookups**, and **Suggested Teammates**, with auto-sync scoped strictly to yourself and saved friends.
+- **Rank/FACEIT Consistency, Anti-429 & Security:** Coherent single-candidate FACEIT normalization, optional **DPAPI**-encrypted local API Key storage, in-flight request deduplication, negative caching, and persisted 429 cooldown.
+- **CS2 GSI Spectator Protection & Zero-Login Media Control:** Listens strictly on `127.0.0.1:47321`, locks personal stats while spectating teammates, records previous completed rounds with buy advice, and integrates zero-login Windows **SMTC** media controls.
+- **OP Score, Localization & Clean Portable Build:** `0.0–10.0` impact scores with MVP / ACE badges, Traditional Chinese & 100% English UI, system tray alerts, global shortcuts (`Ctrl+K`, `Alt+←`, `Alt+1/2/3`, `Ctrl+R`, `Escape`), splash customization, in-app updates, and an ultra-clean root layout (`LeetifyStatsPC.exe`, `Setup_LeetifyStatsPC.bat`, `_internal\`).
 
 </details>
 
