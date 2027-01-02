@@ -288,7 +288,7 @@ class BackendTests {
   Copy-Item "$betaV2\Microsoft.Web.WebView2.Core.dll","$betaV2\Microsoft.Web.WebView2.WinForms.dll","$betaV2\WebView2Loader.dll" -Destination $tmpDir -Force
   & "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 /main:BackendTests `
     /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll `
-    /r:System.IO.Compression.FileSystem.dll /r:System.Security.dll `
+    /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Security.dll `
     /r:"C:\Windows\System32\WinMetadata\Windows.Media.winmd" `
     /r:"C:\Windows\System32\WinMetadata\Windows.Foundation.winmd" `
     /r:"C:\Windows\System32\WinMetadata\Windows.Storage.winmd" `

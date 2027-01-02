@@ -29,7 +29,69 @@ namespace LeetifyStatsPC
     {
 
 
+        private bool dashboardBundleChecked = false;
+
+        private void EnsureDashboardModulesPresent(string webRoot)
+        {
+            if (dashboardBundleChecked || string.IsNullOrEmpty(webRoot)) return;
+            dashboardBundleChecked = true;
+            try
+            {
+                string dashEntry = Path.Combine(webRoot, "dashboard", "dashboard.js");
+                string stampPath = Path.Combine(webRoot, "dashboard", ".bundle_ver");
+                bool missing = !File.Exists(dashEntry);
+                bool staleFlat = !missing && string.Equals(webRoot, appDir, StringComparison.OrdinalIgnoreCase)
+                    && (!File.Exists(stampPath) || (File.ReadAllText(stampPath).Trim() != APP_VERSION));
+                if (!missing && !staleFlat) return;
+
+                using (Stream res = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("LeetifyStatsPC.dashboard_bundle.zip"))
+                {
+                    if (res == null) return;
+                    string rootFull = Path.GetFullPath(webRoot).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                    using (ZipArchive za = new ZipArchive(res, ZipArchiveMode.Read))
+                    {
+                        foreach (ZipArchiveEntry entry in za.Entries)
+                        {
+                            if (string.IsNullOrEmpty(entry.Name)) continue;
+                            string rel = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
+                            string destPath = Path.GetFullPath(Path.Combine(webRoot, rel));
+                            if (!destPath.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase)) continue;
+                            string dir = Path.GetDirectoryName(destPath);
+                            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                            using (Stream es = entry.Open())
+                            using (FileStream fs = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                            {
+                                es.CopyTo(fs);
+                            }
+                        }
+                    }
+                    string dashDir = Path.Combine(webRoot, "dashboard");
+                    if (!Directory.Exists(dashDir)) Directory.CreateDirectory(dashDir);
+                    File.WriteAllText(stampPath, APP_VERSION, Encoding.UTF8);
+                }
+            }
+            catch (Exception ex) { LogError("EnsureDashboardModulesPresent", ex); }
+        }
+
         private string ResolveWebRootDir()
+        {
+            string internalUi = Path.Combine(appDir, "_internal", "ui");
+            if (File.Exists(Path.Combine(internalUi, "dashboard.html")))
+            {
+                EnsureDashboardModulesPresent(internalUi);
+                return internalUi;
+            }
+            string uiDir = Path.Combine(appDir, "ui");
+            if (File.Exists(Path.Combine(uiDir, "dashboard.html")))
+            {
+                EnsureDashboardModulesPresent(uiDir);
+                return uiDir;
+            }
+            EnsureDashboardModulesPresent(appDir);
+            return appDir;
+        }
+
+        private string _UnusedResolveWebRootDir()
         {
             string internalUi = Path.Combine(appDir, "_internal", "ui");
             if (File.Exists(Path.Combine(internalUi, "dashboard.html"))) return internalUi;
